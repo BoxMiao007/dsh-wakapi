@@ -143,12 +143,14 @@ export function apply(ctx, config) {
   const CODE_EXT = new Set(('js,jsx,mjs,cjs,ts,tsx,py,pyw,go,rs,java,kt,kts,scala,cs,c,cpp,cc,h,hpp,m,mm,rb,php,swift,dart,lua,r,pl,pm,sh,bash,zsh,ps1,psm1,bat,cmd,sql,html,htm,css,scss,sass,less,styl,vue,svelte,astro,json,jsonc,yaml,yml,toml,ini,cfg,conf,xml,gradle,md,mdx,tex,proto,graphql,gql,ex,exs,erl,hrl,clj,cljs,hs,elm,vim,zig,nim,jl,mk,cmake,tf,hcl').split(','))
   const EXCLUDE_SEG = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.nuxt', 'target', 'coverage', 'vendor', '__pycache__', '.venv', 'venv', '.idea', '.gradle', '.cache', '.turbo', '.svelte-kit', '.angular'])
   const DEBOUNCE_MS = 8000
+  const MIN_SPAWN_INTERVAL_MS = 5000 // at most one wakatime-cli spawn per 5s
+  const MAX_QUEUE = 200
 
   const tracking = {
     watchers: [], enabled: false, paths: [],
     queue: [], active: 0, sent: 0,
     lastSentAt: null, lastError: null, lastEventAt: null,
-    timers: new Map(), lastKey: '',
+    timers: new Map(), lastKey: '', lastSpawnAtMs: 0,
   }
 
   function maskSecrets(s) {
@@ -202,16 +204,28 @@ export function apply(ctx, config) {
     return true
   }
 
+  let pumpTimer = null
   function enqueueHeartbeat(entity, write) {
-    tracking.queue.push({ entity, write: !!write })
+    // Coalesce: don't stack duplicates of the same file.
+    if (!tracking.queue.some((j) => j.entity === entity)) {
+      tracking.queue.push({ entity, write: !!write })
+      if (tracking.queue.length > MAX_QUEUE) tracking.queue.splice(0, tracking.queue.length - MAX_QUEUE)
+    }
     pumpQueue()
   }
 
   async function pumpQueue() {
     if (tracking.active >= 1) return
+    // Throttle CLI spawns: never more than one per MIN_SPAWN_INTERVAL_MS (CLI itself rate-limits API at 120s and buffers offline).
+    const wait = (tracking.lastSpawnAtMs || 0) + MIN_SPAWN_INTERVAL_MS - Date.now()
+    if (wait > 0) {
+      if (!pumpTimer) pumpTimer = setTimeout(() => { pumpTimer = null; pumpQueue() }, wait)
+      return
+    }
     const job = tracking.queue.shift()
     if (!job) return
     tracking.active++
+    tracking.lastSpawnAtMs = Date.now()
     try {
       await sendViaCli(job.entity, job.write, config.heartbeatRateLimitSeconds ?? 120)
       tracking.sent++
@@ -286,6 +300,8 @@ export function apply(ctx, config) {
     tracking.watchers = []
     for (const t of tracking.timers.values()) clearTimeout(t)
     tracking.timers.clear()
+    if (pumpTimer) { clearTimeout(pumpTimer); pumpTimer = null }
+    tracking.queue.length = 0
     tracking.enabled = false
   }
 

@@ -82,7 +82,7 @@ wakapi_ai_probe { "entity": "D:\\x\\a.ts" } # 发一条样例 ai 心跳验证投
 - `wakapi_leaders` 依赖实例排行榜配置,部分实例可能返回 500。
 - 面板「打开官方完整界面」跳转到配置的 `baseUrl`;Electron 环境下可能在本应用内打开而非系统浏览器。
 - 面板视觉最终需你在 GUI 中点开确认。
-- **持续统计**依赖本机 `wakatime-cli`(已探测 `~/.wakatime/wakatime-cli.exe`,v2.28.4);只跟踪常见代码/文本扩展名;API Key 以 `--key` 传给 CLI 子进程(不写文件/日志,但同一用户进程可见);默认每 `120s` 才向 API 同步一次(其余进 CLI 离线库);已用 `--sync-ai-disabled` 关闭 CLI 的 AI 日志扫描(否则每次会扫描本机 Pi/Zed 等日志,导致 40s+ 卡顿);会复用并上传 `~/.wakatime` 离线库中已有的心跳。
+- **持续统计**依赖本机 `wakatime-cli`(已探测 `~/.wakatime/wakatime-cli.exe`,v2.28.4);只跟踪常见代码/文本扩展名;API Key 以 `--key` 传给 CLI 子进程(不写文件/日志,但同一用户进程可见);默认每 `120s` 才向 API 同步一次(其余进 CLI 离线库);已用 `--sync-ai-disabled` 关闭 CLI 的 AI 日志扫描(否则每次会扫描本机 Pi/Zed 等日志,导致 40s+ 卡顿);不会传 `--project-folder`;对 CLI 派生做了限流(≤1 次/5s、同文件去重、队列上限),避免海量文件变更时进程风暴;会复用并上传 `~/.wakatime` 离线库中已有的心跳。
 - **AI 编码上报**按 turn 汇总、直连 Wakapi:`ai_line_changes` 取文件增删行差;token 取 `assistant` 消息 `usage` 求和(不含失败且无消息的重试);插件中途加载时当前 turn 可能漏采、下一 turn 起正常;失败心跳在内存队列每 60s 重试(进程退出会丢未发批次)。
 
 ## 目录结构
