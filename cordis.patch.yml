@@ -1,0 +1,8 @@
+- insert:
+    - id: dsh-wakapi
+      name: dsh-wakapi
+      config:
+        baseUrl: 'http://192.168.1.4:3000'
+        apiKeyRef: 'WAKAPI_API_KEY'
+        timeoutMs: 15000
+        enablePanel: true

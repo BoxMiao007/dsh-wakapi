@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Wakapi statistics",
+    "description": "Adds wakapi_* tools to query a self-hosted Wakapi instance (summary, stats, projects, heartbeats, badges, metrics, leaders, and more) and to write heartbeats, plus a Wakapi dashboard panel in the main area. Set baseUrl in the configuration and store the API key with wakapi_set_api_key.",
+    "detail": "docs/DETAIL.md"
+  }
+}

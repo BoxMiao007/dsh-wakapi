@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Wakapi 编码统计",
+    "description": "提供 wakapi_* 工具查询自建 Wakapi 实例(汇总、统计、项目、心跳、徽章、指标、排行榜等)并写入心跳,同时在主区域提供一个 Wakapi 仪表盘面板。在配置中设置 baseUrl,并用 wakapi_set_api_key 写入 API Key。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}
