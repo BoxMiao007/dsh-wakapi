@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Wakapi statistics",
-    "description": "Connect your self-hosted Wakapi to DSH: a main-area dashboard panel (today/week/all-time totals, top languages and projects, 12-month activity), and continuous reporting of file changes from configured directories to Wakapi via the local wakatime-cli. No AI tools. Set baseUrl, store the API key in the credential store, and set trackingPaths.",
+    "description": "Connect your self-hosted Wakapi to DSH: a main-area dashboard panel (today/week/all-time totals, top languages and projects, 12-month activity); automatic per-turn DSH AI coding reporting (changes/lines/tokens/model, no directory needed); optional continuous reporting of file changes from configured directories via wakatime-cli. No AI tools. Set baseUrl and store the API key in the credential store.",
     "detail": "docs/DETAIL.md"
   }
 }

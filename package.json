@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Read a self-hosted Wakapi dashboard and report local file activity to it (continuous file tracking).",
+  "description": "Read a self-hosted Wakapi dashboard; report DSH AI coding (automatic) and optional local file activity to it.",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

@@ -66,8 +66,145 @@ window.__ModuleLoader__.load({
                 h('div', { style: { fontSize: 9, color: COLORS.sub, marginTop: 4, whiteSpace: 'nowrap' } }, m.month.slice(5))))))
     }
 
+    const inputStyle = { background: COLORS.track, color: COLORS.text, border: '1px solid ' + COLORS.border, borderRadius: 8, padding: '7px 9px', fontSize: 12, width: '100%', boxSizing: 'border-box', fontVariantNumeric: 'tabular-nums' }
+    const labelStyle = { display: 'block', color: COLORS.sub, fontSize: 12, marginBottom: 4 }
+    const fieldStyle = { marginBottom: 12 }
+    const resetBtnStyle = { background: 'transparent', color: COLORS.sub, border: 'none', padding: 0, fontSize: 11, cursor: 'pointer', opacity: 0.8 }
+    const sectionStyle = { background: COLORS.card, borderRadius: 12, padding: '14px 16px', border: '1px solid ' + COLORS.border, boxShadow: '0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06)' }
+    const sectionTitleStyle = { color: COLORS.sub, fontSize: 12, fontWeight: 600, letterSpacing: '.02em', marginBottom: 10 }
+    const primaryBtnStyle = { background: 'transparent', color: COLORS.accent, border: '1px solid ' + COLORS.accent, borderRadius: 8, padding: '7px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+    const DEFAULTS = {
+      baseUrl: 'http://localhost:3000', apiKeyRef: 'WAKAPI_API_KEY', timeoutMs: 15000,
+      heartbeatRateLimitSeconds: 120, trackingPaths: '', wakatimeCliPath: '',
+      aiReportEnabled: true, autoStart: true, enablePanel: true,
+    }
+
+    function InfoBadge(props) {
+      const [open, setOpen] = React.useState(false)
+      return h('span', {
+        style: { position: 'relative', display: 'inline-flex', marginLeft: 6, verticalAlign: 'middle' },
+        onMouseEnter: () => setOpen(true), onMouseLeave: () => setOpen(false),
+      },
+        h('span', { style: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 14, height: 14, borderRadius: '50%', border: '1px solid ' + COLORS.border, color: COLORS.sub, fontSize: 10, cursor: 'help' } }, '?'),
+        open ? h('span', { style: { position: 'absolute', left: 0, top: '130%', zIndex: 20, width: 236, background: COLORS.card, border: '1px solid ' + COLORS.border, borderRadius: 8, padding: '7px 9px', color: COLORS.text, fontSize: 11, lineHeight: 1.5, boxShadow: '0 8px 22px rgba(0,0,0,.18)', whiteSpace: 'normal', fontWeight: 400 } }, props.text) : null)
+    }
+
+    function Field(props) {
+      return h('div', { style: fieldStyle },
+        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 } },
+          h('label', { style: { ...labelStyle, marginBottom: 0 } }, props.label, props.info ? h(InfoBadge, { text: props.info }) : null),
+          props.onReset ? h('button', { type: 'button', onClick: props.onReset, style: resetBtnStyle }, '恢复默认') : null),
+        props.children)
+    }
+
+    function Switch(props) {
+      return h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderTop: '1px solid ' + COLORS.border } },
+        h('div', { style: { flex: 1, color: COLORS.text, fontSize: 13 } }, props.label, props.info ? h(InfoBadge, { text: props.info }) : null),
+        props.onReset ? h('button', { type: 'button', onClick: props.onReset, style: resetBtnStyle }, '恢复默认') : null,
+        h('button', {
+          type: 'button', role: 'switch', 'aria-checked': !!props.checked, 'aria-label': props.label,
+          onClick: () => props.onChange(!props.checked),
+          style: {
+            boxSizing: 'border-box', position: 'relative', flex: '0 0 auto', width: 36, height: 20, padding: 2,
+            border: 0, borderRadius: 999, cursor: 'pointer',
+            background: props.checked ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l3)',
+          },
+        },
+          h('span', {
+            style: {
+              display: 'block', width: 16, height: 16, borderRadius: '50%',
+              background: props.checked ? 'var(--dsw-alias-label-primary-foreground)' : 'var(--dsw-alias-switch-thumb)',
+              transition: 'transform .12s ease', transform: props.checked ? 'translateX(16px)' : 'none',
+            },
+          })))
+    }
+
+    function Section(props) {
+      return h('section', { style: sectionStyle },
+        h('div', { style: sectionTitleStyle }, props.title),
+        props.children)
+    }
+
+    function SettingsForm(props) {
+      const [form, setForm] = React.useState(null)
+      const [cred, setCred] = React.useState(null)
+      const [apiKey, setApiKey] = React.useState('')
+      const [msg, setMsg] = React.useState('')
+      React.useEffect(() => {
+        (async () => {
+          try {
+            const r = await fetch('api/wakapi/settings', { headers: { accept: 'application/json' } })
+            const d = await r.json()
+            if (d.ok) { setForm(d.settings); setCred(d.credential) } else setMsg(d.error || '读取失败')
+          } catch (e) { setMsg(String((e && e.message) || e)) }
+        })()
+      }, [])
+      const set = (k) => (e) => { const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value; setForm((f) => ({ ...f, [k]: v })) }
+      const setVal = (k, v) => setForm((f) => ({ ...f, [k]: v }))
+      const resetTo = (k) => setForm((f) => ({ ...f, [k]: DEFAULTS[k] }))
+      const resetAll = () => setForm((f) => ({ ...f, ...DEFAULTS }))
+      const save = async () => {
+        setMsg('保存中…')
+        try {
+          const payload = { settings: form, apiKey }
+          const r = await fetch('api/wakapi/settings', {
+            method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(payload),
+          })
+          let d = {}
+          try { d = await r.json() } catch {}
+          if (d.ok) {
+            setMsg('已保存。插件可能正在重启,稍后自动刷新…')
+            setApiKey('')
+            if (props.onSaved) setTimeout(() => props.onSaved(), 1800)
+          } else setMsg(d.error || ('保存失败 HTTP ' + r.status))
+        } catch (e) {
+          // Plugin restarts to apply config; the connection may drop after a successful save.
+          setMsg('已提交保存,插件可能正在重启,稍后自动刷新…')
+          if (props.onSaved) setTimeout(() => props.onSaved(), 1800)
+        }
+      }
+      if (!form) return h('div', { style: { color: COLORS.sub, fontSize: 13 } }, msg || '加载设置中…')
+      const configured = !!(cred && cred.configured)
+      return h('div', { style: { maxWidth: 780, width: '100%', margin: '0 auto', paddingBottom: 4 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 } },
+          h('div', { style: { fontSize: 18, fontWeight: 700, flex: 1 } }, 'Wakapi 设置'),
+          h('button', { onClick: props.onBack, style: btnStyle }, '返回仪表盘')),
+
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+          h(Section, { title: '连接' },
+            h(Field, { label: 'Wakapi 地址', info: '你的 Wakapi 服务器地址,不含 /api。例如 http://192.168.1.4:3000', onReset: () => resetTo('baseUrl') },
+              h('input', { style: inputStyle, value: form.baseUrl || '', onChange: set('baseUrl'), placeholder: 'http://192.168.1.4:3000' })),
+            h(Field, {
+              label: h('span', null, 'API Key', h('span', { style: { marginLeft: 8, fontSize: 11, fontWeight: 400, color: configured ? COLORS.sub : COLORS.error } }, configured ? '已配置 ' + (cred.masked || '') : '未配置')),
+              info: 'Wakapi 的 API Key,写入 DSH 凭据库(不回显)。留空表示不修改;「恢复默认」只清空输入,不改动已保存的 Key。',
+              onReset: () => setApiKey(''),
+            }, h('input', { style: inputStyle, type: 'password', value: apiKey, onChange: (e) => setApiKey(e.target.value), placeholder: configured ? '已配置,留空不改' : '粘贴 Wakapi API Key' }))),
+
+          h(Section, { title: '上报' },
+            h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
+              h(Field, { label: '请求超时(毫秒)', info: '单次 HTTP 请求的超时时间;网络慢可调大。', onReset: () => resetTo('timeoutMs') },
+                h('input', { style: inputStyle, type: 'number', value: form.timeoutMs ?? '', onChange: set('timeoutMs') })),
+              h(Field, { label: '心跳限速(秒)', info: '文件监听时 wakatime-cli 每隔多少秒向 Wakapi 同步一次;期间心跳进本地离线库、不丢。0 表示每次立即发送。仅影响文件监听,不影响 AI 上报。', onReset: () => resetTo('heartbeatRateLimitSeconds') },
+                h('input', { style: inputStyle, type: 'number', value: form.heartbeatRateLimitSeconds ?? '', onChange: set('heartbeatRateLimitSeconds') }))),
+            h(Field, { label: '文件监听目录', info: '要监听的文件目录(可选)。多个用分号/换行;留空不启用文件监听。AI 上报无需此项。', onReset: () => resetTo('trackingPaths') },
+              h('textarea', { style: { ...inputStyle, minHeight: 64, resize: 'vertical' }, value: form.trackingPaths || '', onChange: set('trackingPaths'), placeholder: 'D:\\dev\\github' })),
+            h(Field, { label: 'wakatime-cli 路径', info: 'wakatime-cli 可执行文件路径;留空自动探测 ~/.wakatime 或 PATH。', onReset: () => resetTo('wakatimeCliPath') },
+              h('input', { style: inputStyle, value: form.wakatimeCliPath || '', onChange: set('wakatimeCliPath') })),
+            h(Switch, { label: 'AI 编码上报(自动)', info: '是否按对话 turn 自动上报 DSH 的 AI 编码活动(改动/行数/token/模型),无需目录。', checked: !!form.aiReportEnabled, onChange: (v) => setVal('aiReportEnabled', v), onReset: () => resetTo('aiReportEnabled') })),
+
+          h(Section, { title: '面板与启动' },
+            h(Switch, { label: '启动时自动恢复文件监听', info: 'DSH 启动时若已持久化监听目录,是否自动恢复文件监听。', checked: !!form.autoStart, onChange: (v) => setVal('autoStart', v), onReset: () => resetTo('autoStart') }),
+            h(Switch, { label: '显示 Wakapi 面板', info: '是否显示本 Wakapi 面板与数据路由;关闭后需到插件管理器重新开启。', checked: !!form.enablePanel, onChange: (v) => setVal('enablePanel', v), onReset: () => resetTo('enablePanel') }))),
+
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 } },
+          msg ? h('span', { style: { color: /失败/.test(msg) ? COLORS.error : COLORS.sub, fontSize: 12, flex: 1 } }, msg) : h('span', { style: { flex: 1 } }),
+          h('button', { onClick: resetAll, style: btnStyle }, '全部恢复默认'),
+          h('button', { onClick: save, style: primaryBtnStyle }, '保存')))
+    }
+
     function Panel() {
       const [state, setState] = React.useState({ status: 'loading' })
+      const [showSettings, setShowSettings] = React.useState(false)
       const load = React.useCallback(async () => {
         try {
           const r = await fetch('api/wakapi/dashboard', { headers: { accept: 'application/json' } })
@@ -85,14 +222,22 @@ window.__ModuleLoader__.load({
         return () => clearInterval(id)
       }, [load])
 
+      const pageWrap = { padding: 20, color: COLORS.text, overflow: 'auto', height: '100%', boxSizing: 'border-box' }
+      if (showSettings) {
+        return h('div', { style: pageWrap },
+          h(SettingsForm, { onBack: () => setShowSettings(false), onSaved: () => { setShowSettings(false); void load() } }))
+      }
+
       const wrap = { padding: 20, color: COLORS.text, overflow: 'auto', height: '100%', boxSizing: 'border-box' }
       if (state.status === 'loading') return h('div', { style: { ...wrap, color: COLORS.sub } }, '加载中…')
       if (state.status === 'error') {
         return h('div', { style: wrap },
           h('div', { style: { fontSize: 15, fontWeight: 600, marginBottom: 8 } }, 'Wakapi 仪表盘'),
           h('div', { style: { color: COLORS.error, fontSize: 13, marginBottom: 8 } }, state.message),
-          state.needApiKey ? h('div', { style: { color: COLORS.sub, fontSize: 12 } }, '请先在对话中调用 wakapi_set_api_key 配置 API Key,然后点“刷新”。') : null,
-          h('button', { onClick: load, style: btnStyle }, '刷新'))
+          state.needApiKey ? h('div', { style: { color: COLORS.sub, fontSize: 12, marginBottom: 8 } }, '请点“设置”填写 API Key。') : null,
+          h('div', { style: { display: 'flex', gap: 10 } },
+            h('button', { onClick: load, style: btnStyle }, '刷新'),
+            h('button', { onClick: () => setShowSettings(true), style: btnStyle }, '设置')))
       }
 
       const d = state.data
@@ -104,6 +249,7 @@ window.__ModuleLoader__.load({
             href: d.serverUrl, target: '_blank', rel: 'noopener noreferrer',
             style: { ...btnStyle, textDecoration: 'none', display: 'inline-block' },
           }, '打开官方完整界面'),
+          h('button', { onClick: () => setShowSettings(true), style: btnStyle }, '设置'),
           h('button', { onClick: load, style: btnStyle }, '刷新')),
         state.at ? h('div', { style: { color: COLORS.sub, fontSize: 11, marginBottom: 12 } }, '更新于 ' + state.at.toLocaleTimeString()) : null,
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, marginBottom: 12 } },

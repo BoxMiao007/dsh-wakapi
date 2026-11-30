@@ -4,12 +4,13 @@
 
 ## 项目是什么
 
-一个 DeepSeek Harness（DSH）插件 Bundle「dsh-wakapi」：把自建 Wakapi 的编码统计接入 DSH，只做两件事：
+一个 DeepSeek Harness（DSH）插件 Bundle「dsh-wakapi」：把自建 Wakapi 的编码统计接入 DSH：
 
 - **仪表盘面板（读取）**：主区域展示今日/本周/累计、Top 语言与项目、近 12 个月活动。
-- **持续统计（上报）**：监听配置的 `trackingPaths`，文件改动时用本机 `wakatime-cli` 上报。
+- **AI 编码上报（自动上报）**：按 DSH 对话 turn 自动上报改动/行数/token/模型，**无需目录**。
+- **文件监听（可选上报）**：监听配置的 `trackingPaths`，文件改动时用本机 `wakatime-cli` 上报。
 
-不含 AI 对话上报，也不暴露任何 AI 工具。API Key 只存 DSH credential store，不落配置、不进日志。
+不暴露任何 AI 工具。API Key 只存 DSH credential store，不落配置、不进日志。
 
 ## 文档结构（单一职责，避免重复）
 

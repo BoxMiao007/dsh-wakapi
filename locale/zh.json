@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Wakapi 编码统计",
-    "description": "把自建 Wakapi 接入 DSH:主区域提供仪表盘面板(今日/本周/累计时长、Top 语言与项目、近 12 个月活动);并监听配置的目录,把文件改动经本机 wakatime-cli 上报到 Wakapi。不含 AI 工具。配置 baseUrl、credential 存 API Key、trackingPaths 指定监听目录。",
+    "description": "把自建 Wakapi 接入 DSH:主区域仪表盘面板(今日/本周/累计、Top 语言/项目、近 12 个月活动);按对话 turn 自动上报 DSH 的 AI 编码活动(改动/行数/token/模型,无需目录);可选监听本地目录经 wakatime-cli 上报文件改动。不含 AI 工具。配置 baseUrl、credential 存 API Key。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
