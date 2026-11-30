@@ -8,4 +8,5 @@
 - 2026-11-30 · 在 package.json 声明 `peerDependencies`(`@deepseek-ai/dsh-tools`、`dsh-credentials`、`schemastery`) · linked 本地 bundle 只有声明 peer 后 Host 才会把裸 `@deepseek-ai/*` import 解析到自身安装副本,否则激活报 ERR_MODULE_NOT_FOUND · 放弃"零依赖、直接裸 import"。
 - 2026-11-30 · 持续统计用 fs.watch + 本机 wakatime-cli(`--sync-ai-disabled`、`--key` 传参) · 复用 CLI 的语言/项目识别、离线缓冲与限速同步,不自研采集;关闭 AI 日志扫描因每次会扫本机 Pi/Zed 日志导致 40s+ 卡顿;目录与开关持久化到 `~/.dsh/dsh-wakapi/tracking.json`(非敏感) · 放弃"插件直接 POST 自研采集"与"只靠 --sync 离线库"。
 - 2026-11-30 · DSH「AI 编码」上报参照 WakaTime 的 claude-code/opencode 范式,按 turn 汇总后**直连 Wakapi POST 心跳** · `wakatime-cli --extra-heartbeats` 的输入结构不接受 `ai_model`/`ai_session`/token/`ai_prompt_length`,而这些是官方 AI 心跳的关键字段;Wakapi 心跳模型本身接受 `ai_*`,故直连 · 放弃"经 CLI extra-heartbeats 投递 AI 心跳"(会丢 token/模型)。
+- 2026-11-30 · 纯对话轮(无文件改动)的 token 归到**本会话最近改过的真实文件**;本会话尚无改动文件则**跳过** · 心跳必须有 entity,早期用合成 `.dsh-ai-session` 会污染文件维度、项目记成会话目录、语言记 Text;改为复用真实文件既保留 token 又不产生假实体 · 放弃"合成实体兜底"与"纯对话轮完全不上报(丢 token)"。
 

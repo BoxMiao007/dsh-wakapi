@@ -369,6 +369,7 @@ export function apply(ctx, config) {
     sessions: 0, turns: 0, lastReportAt: null, lastError: null,
     pending: [], flushing: false, states: new WeakMap(), gitCache: new Map(),
   }
+  const lastFileBySession = new Map() // session.id -> abs path of the most recent changed file
   const LANG_BY_EXT = { js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', ts: 'TypeScript', tsx: 'TypeScript', py: 'Python', go: 'Go', rs: 'Rust', java: 'Java', kt: 'Kotlin', kts: 'Kotlin', cs: 'C#', c: 'C', h: 'C', cpp: 'C++', cc: 'C++', hpp: 'C++', rb: 'Ruby', php: 'PHP', swift: 'Swift', dart: 'Dart', lua: 'Lua', sh: 'Bash', bash: 'Bash', zsh: 'Bash', ps1: 'PowerShell', sql: 'SQL', html: 'HTML', htm: 'HTML', css: 'CSS', scss: 'SCSS', sass: 'SCSS', less: 'Less', vue: 'Vue', svelte: 'Svelte', astro: 'Astro', json: 'JSON', jsonc: 'JSON', yaml: 'YAML', yml: 'YAML', toml: 'TOML', ini: 'INI', xml: 'XML', md: 'Markdown', mdx: 'Markdown', tex: 'TeX', proto: 'Protocol Buffer', graphql: 'GraphQL', gql: 'GraphQL' }
   const langOf = (p) => LANG_BY_EXT[path.extname(p || '').slice(1).toLowerCase()] || ''
 
@@ -406,7 +407,6 @@ export function apply(ctx, config) {
     if (!ai.enabled) return
     const wd = ctx.get('workingDirectory')
     const cwd = (session.header && session.header.cwd) || (wd && wd.get ? wd.get(session) : '') || process.cwd()
-    const gi = gitInfo(cwd)
     let files = []
     const wc = ctx.get('workspaceChanges')
     if (wc && st.changesSeq !== undefined) {
@@ -416,11 +416,11 @@ export function apply(ctx, config) {
       } catch {}
     }
     const timeSec = Math.round((endTime || Date.now()) / 1000)
-    const base = { type: 'file', category: 'ai coding', time: timeSec, project: gi.project, branch: gi.branch, is_write: true }
     const tokens = { ai_model: st.model || '', ai_session: String(session.id), ai_input_tokens: st.inputTokens | 0, ai_output_tokens: st.outputTokens | 0, ai_cached_input_tokens: (st.cacheRead | 0) + (st.cacheWrite | 0), ai_prompt_length: st.promptChars | 0 }
     const heartbeats = []
     if (files.length) {
       let first = true
+      let lastAbs = ''
       for (const f of files) {
         if (!f.path) continue
         const abs = path.isAbsolute(f.path) ? f.path : path.join(cwd, f.path)
@@ -428,9 +428,21 @@ export function apply(ctx, config) {
         const hb = { type: 'file', category: 'ai coding', time: timeSec, project: fi.project, branch: fi.branch, is_write: true, entity: abs, language: langOf(abs) || 'Text', ai_line_changes: f.added - f.deleted }
         if (first) { Object.assign(hb, tokens); first = false }
         heartbeats.push(hb)
+        lastAbs = abs
+      }
+      if (lastAbs) lastFileBySession.set(session.id, lastAbs)
+    }
+    if (!heartbeats.length) {
+      // Pure chat turn (no file edits): attribute this turn's tokens to the most recent
+      // real file the session touched. If the session has never changed a file, skip
+      // entirely — do not invent a synthetic entity.
+      const prev = lastFileBySession.get(session.id)
+      if (prev) {
+        const fi = gitInfo(path.dirname(prev))
+        heartbeats.push({ type: 'file', category: 'ai coding', time: timeSec, project: fi.project, branch: fi.branch, is_write: true, entity: prev, language: langOf(prev) || 'Text', ai_line_changes: 0, ...tokens })
       }
     }
-    if (!heartbeats.length) heartbeats.push({ ...base, entity: path.join(cwd, '.dsh-ai-session'), language: 'Text', ai_line_changes: 0, ...tokens })
+    if (!heartbeats.length) return
     try {
       await deliverAi(heartbeats)
       ai.turns++
