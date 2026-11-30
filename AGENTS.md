@@ -4,27 +4,24 @@
 
 ## 项目是什么
 
-一个 DeepSeek Harness（DSH）插件 Bundle「dsh-wakapi」：把自建 Wakapi 的编码统计接入 DSH。
+一个 DeepSeek Harness（DSH）插件 Bundle「dsh-wakapi」：把自建 Wakapi 的编码统计接入 DSH，只做两件事：
 
-- **28 个 `wakapi_*` 工具**：查询统计/项目/心跳/徽章/指标/排行榜、写入心跳、配置密钥、持续统计、AI 上报、兜底请求。
-- **仪表盘面板**：主区域展示今日/本周/累计、Top 语言与项目、近 12 个月活动。
-- **持续统计**：监听目录，文件改动时用本机 `wakatime-cli` 上报。
-- **AI 编码上报**：按对话 turn 汇总 DSH 的改动/行数/token/模型，以 `ai coding` 直连 Wakapi。
+- **仪表盘面板（读取）**：主区域展示今日/本周/累计、Top 语言与项目、近 12 个月活动。
+- **持续统计（上报）**：监听配置的 `trackingPaths`，文件改动时用本机 `wakatime-cli` 上报。
 
-API Key 只存 DSH credential store，不落配置、不进日志。
+不含 AI 对话上报，也不暴露任何 AI 工具。API Key 只存 DSH credential store，不落配置、不进日志。
 
 ## 文档结构（单一职责，避免重复）
 
 | 位置 | 面向 | 职责 |
 | --- | --- | --- |
-| `README.md` | 使用者 | 是什么、安装、配置、快速上手、文档导航、目录结构 |
-| `docs/TOOLS.md` | 使用者 | 28 个工具的完整参考（分组、参数、返回） |
-| `docs/FEATURES.md` | 使用者 | 面板、持续统计、AI 上报的功能细节与限制 |
+| `README.md` | 使用者 | 是什么、安装、配置、使用、文档导航、目录结构 |
+| `docs/FEATURES.md` | 使用者 | 面板与持续统计的功能细节与限制 |
 | `docs/decisions.md` | 维护者/agent | 架构决策记录（决策/为什么/放弃什么） |
 | `docs/DETAIL.md`、`docs/DETAIL.zh.md` | 商店展示 | 插件详情页（中/英，含 `preview.svg`） |
 | `AGENTS.md` | agent | 本协作契约与完成定义 |
 
-规则：一处信息只在一处维护；README 作入口与导航，工具细节放 `TOOLS.md`，行为/限制放 `FEATURES.md`，决策放 `decisions.md`。工具、配置或行为变化时**同步更新对应文档**。
+规则：一处信息只在一处维护；README 作入口与导航，行为/限制放 `FEATURES.md`，决策放 `decisions.md`。配置或行为变化时**同步更新对应文档**。
 
 ## 协作模式
 
@@ -37,8 +34,8 @@ API Key 只存 DSH credential store，不落配置、不进日志。
 1. 验证门通过：
    - 语法检查：`node --check index.js; node --check client.js`
    - 清单校验：确保 `package.json`、`cordis.patch.yml` 为合法 JSON/YAML。
-2. 功能跑通：用 `plugin_manager install_bundle` 安装到本机 DSH，确认 `application: applied`，再用 `cordis_inspect_query` 核对工具/Config/面板 Slot 已注册；对实例实跑核心端点。有界面或输出变化，附运行结果。
-3. 文档同步：相关 README / `docs/TOOLS.md` / `docs/FEATURES.md` / `docs/decisions.md` 已按变更更新。
+2. 功能跑通：用 `plugin_manager install_bundle` 安装到本机 DSH，确认 `application: applied`，再用 `cordis_inspect_query` 核对面板 Slot 已注册、Config 正常；插件默认应**没有**任何 `wakapi_*` 工具。对实例实跑核心端点。有界面或输出变化，附运行结果。
+3. 文档同步：相关 README / `docs/FEATURES.md` / `docs/decisions.md` 已按变更更新。
 4. 交付说明讲给不写代码的人：做了什么、怎么看到结果、有什么限制；没完成或没把握的直说。
 
 ## 前端调试不干扰用户

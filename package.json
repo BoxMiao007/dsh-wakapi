@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Query a self-hosted Wakapi instance through wakapi_* tools and a dashboard panel.",
+  "description": "Read a self-hosted Wakapi dashboard and report local file activity to it (continuous file tracking).",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -12,7 +12,6 @@
   },
   "files": ["index.js", "client.js", "cordis.patch.yml", "locale/*.json", "docs", "icon.svg", "README.md", "AGENTS.md"],
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": "^0.2.2-rc.2",
     "@deepseek-ai/dsh-credentials": "^0.2.2-rc.2",
     "@deepseek-ai/schemastery": ">=3.18.5 <4"
   },

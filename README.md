@@ -5,22 +5,23 @@
 
 # dsh-wakapi
 
-一个 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai) 插件 Bundle：把**自建 [Wakapi](https://wakapi.dev)** 的编码统计接进 DSH。它既是给 AI 用的一组 `wakapi_*` 工具，也在 DSH 主区域提供一个 Wakapi 仪表盘面板，并能把「文件改动」和「DSH 对话里的 AI 编码活动」上报到你的 Wakapi。
+一个 [DeepSeek Harness (DSH)](https://github.com/deepseek-ai) 插件 Bundle：把**自建 [Wakapi](https://wakapi.dev)** 的编码统计接进 DSH。只做两件事：
 
-- **28 个 `wakapi_*` 工具**：查询统计/项目/心跳/徽章/指标/排行榜，写入心跳，配置密钥，持续统计与 AI 上报。
-- **仪表盘面板**：今日 / 本周 / 累计时长、Top 语言与项目、近 12 个月活动图。
-- **持续统计**：监听指定目录，文件改动时用本机 `wakatime-cli` 上报。
-- **AI 编码上报**：按对话 turn 汇总 DSH 的改动/行数/token/模型，以 `ai coding` 类别直连 Wakapi。
+1. **读取**：在 DSH 主区域提供一个 Wakapi 仪表盘面板。
+2. **上报**：监听你指定的目录，把文件改动通过本机 `wakatime-cli` 上报到 Wakapi。
+
+> 不提供任何供 AI 调用的工具，也不包含 AI 对话上报——插件只是"面板 + 后台文件上报"。
+
+## 功能
+
+- **仪表盘面板（读取）**：左侧栏「Wakapi」图标 → 主区域显示今日/本周/累计编码时长、Top 语言与项目、近 12 个月活动图；每 30 秒自动刷新。
+- **持续统计（上报）**：监听配置 `trackingPaths` 指定的目录，文件改动时调用本机 `wakatime-cli` 上报心跳（语言/项目识别、离线缓冲、限速同步由 CLI 负责）。`autoStart` 随 DSH 启动自动恢复。
 
 > API Key 只存 DSH credential store，不写进配置、不打印、不入库。
 
 ## 安装
 
-本仓库是一个本地 Bundle，源码即安装源。在本机 DSH 里用插件管理器安装本目录，安装后：
-
-1. 在配置里把 `baseUrl` 指向你的 Wakapi（见下）；
-2. 首次使用先调用 `wakapi_set_api_key` 写入 API Key；
-3. 左侧栏出现「Wakapi」图标，点开即可看到仪表盘。
+本仓库是一个本地 Bundle，源码即安装源。在本机 DSH 里用插件管理器安装本目录即可。
 
 ## 配置
 
@@ -33,57 +34,43 @@
 | `timeoutMs` | number | `15000` | 单次 HTTP 请求超时（毫秒） |
 | `enablePanel` | boolean | `true` | 是否注册仪表盘面板与其数据路由 |
 | `autoStart` | boolean | `true` | DSH 启动时若已持久化监听目录则自动恢复持续统计 |
-| `trackingPaths` | string | 空 | 持续统计默认监听目录（多个绝对路径用分号/换行分隔） |
+| `trackingPaths` | string | 空 | 持续统计监听目录（多个绝对路径用分号/换行分隔） |
 | `wakatimeCliPath` | string | 空 | `wakatime-cli` 路径；留空自动探测 `~/.wakatime` 或 PATH |
 | `heartbeatRateLimitSeconds` | number | `120` | 心跳向 API 同步的最小间隔（其余进 CLI 离线库） |
-| `aiReportEnabled` | boolean | `true` | 是否上报 DSH 会话的「AI 编码」活动 |
 
-**API Key**：调用 `wakapi_set_api_key` 写入（值不回显）；用 `wakapi_credential_status` 查看是否已配置（只返回脱敏状态）。
+**API Key**：存放在 DSH credential store（引用名见 `apiKeyRef`，默认 `WAKAPI_API_KEY`）。面板读取和文件上报都用它。
 
-## 快速上手
+## 使用
 
-```text
-wakapi_health {}
-wakapi_summary   { "interval": "last_7_days" }
-wakapi_stats     { "range": "last_30_days" }
-wakapi_projects  {}
-wakapi_heartbeats { "date": "2026-11-30" }
-
-# 写入一条心跳（time 为 epoch 秒）
-wakapi_send_heartbeats { "heartbeats": { "entity": "C:\\dev\\x.ts", "time": 1700000000 } }
-
-# 未单列封装的任意端点
-wakapi_api_request { "method": "GET", "path": "/compat/wakatime/v1/leaders" }
-```
+- **看数据**：点左侧栏「Wakapi」图标即可（面板通过 Host 路由读 Wakapi，密钥不进前端）。
+- **文件上报**：在配置 `trackingPaths` 填要监听的项目目录（如 `D:\dev\github\myproj`；多个用分号/换行分隔），插件会自动监听并在文件改动时上报。改配置后需重装/重启生效。
 
 ## 文档导航
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/TOOLS.md](docs/TOOLS.md) | **28 个工具**完整参考（分组、参数、返回） |
-| [docs/FEATURES.md](docs/FEATURES.md) | 面板、持续统计、AI 编码上报 的功能细节与限制 |
-| [docs/decisions.md](docs/decisions.md) | 架构决策记录（ADR：决策/为什么/放弃什么） |
-| [docs/DETAIL.zh.md](docs/DETAIL.zh.md) · [docs/DETAIL.md](docs/DETAIL.md) | 插件详情页（商店展示用，中/英） |
-| [AGENTS.md](AGENTS.md) | 本仓库的 AI 协作契约与完成定义 |
+| [docs/FEATURES.md](docs/FEATURES.md) | 面板与持续统计的功能细节与限制 |
+| [docs/decisions.md](docs/decisions.md) | 架构决策记录（ADR） |
+| [docs/DETAIL.zh.md](docs/DETAIL.zh.md) · [docs/DETAIL.md](docs/DETAIL.md) | 插件详情页（商店展示，中/英） |
+| [AGENTS.md](AGENTS.md) | 本仓库 AI 协作契约与完成定义 |
 
 ## 已知限制
 
-- `wakapi_metrics` 需实例开启 `security.expose_metrics`，否则 404。
-- 非管理员账号只能查本用户数据；`{user}` 缺省为当前鉴权用户。
-- `wakapi_leaders` 依赖实例排行榜配置，部分实例可能 500。
+- **覆盖范围**：只上报监听目录内、常见代码/文本文件的**改动**；忽略 `.git`/`node_modules`/`dist` 等；不含未监听目录与纯阅读。
+- **不实时**：`wakatime-cli` 默认每 `120s`（`heartbeatRateLimitSeconds`）才向服务器同步一次，其余进入 `~/.wakatime` 离线库，**最终会补发、不丢**。要更实时可调小该值。
+- 依赖本机 `wakatime-cli`（默认探测 `~/.wakatime/wakatime-cli.exe` 或 PATH）；API Key 以 `--key` 传给子进程（不写文件/日志，但同一用户进程可见）。
 - 面板「打开官方完整界面」跳转到 `baseUrl`；Electron 下可能在本应用内打开。
-- 持续统计、AI 上报的具体限制见 [docs/FEATURES.md](docs/FEATURES.md#已知限制)。
 
 ## 目录结构
 
 ```text
-index.js            Host 半：Config、工具注册、/api 数据路由、凭据、统计与上报
+index.js            Host 半：Config、面板数据路由、凭据、持续统计（文件监听 + wakatime-cli）
 client.js           Web 半：主区域仪表盘面板 + 左侧栏入口
 cordis.patch.yml    Bundle 安装层（注入配置）
 locale/en.json      展示元数据（英）
 locale/zh.json      展示元数据（中）
 icon.svg            插件图标
-docs/               文档（工具参考、功能详解、决策、详情页、预览图）
+docs/               文档（功能详解、决策、详情页、预览图）
 README.md           本文（面向使用者）
 AGENTS.md           AI 协作契约（面向 agent）
 ```

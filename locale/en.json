@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Wakapi statistics",
-    "description": "Adds 28 wakapi_* tools to query and write a self-hosted Wakapi instance (summary, stats, projects, heartbeats, badges, metrics, leaders, and more), a Wakapi dashboard panel in the main area, plus continuous file tracking (via wakatime-cli) and DSH \"AI coding\" reporting. Set baseUrl and store the API key with wakapi_set_api_key.",
+    "description": "Connect your self-hosted Wakapi to DSH: a main-area dashboard panel (today/week/all-time totals, top languages and projects, 12-month activity), and continuous reporting of file changes from configured directories to Wakapi via the local wakatime-cli. No AI tools. Set baseUrl, store the API key in the credential store, and set trackingPaths.",
     "detail": "docs/DETAIL.md"
   }
 }
