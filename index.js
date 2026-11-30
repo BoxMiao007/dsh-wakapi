@@ -397,7 +397,8 @@ export function apply(ctx, config) {
       for (const f of files) {
         if (!f.path) continue
         const abs = path.isAbsolute(f.path) ? f.path : path.join(cwd, f.path)
-        const hb = { ...base, entity: abs, language: langOf(abs), ai_line_changes: f.added - f.deleted }
+        const fi = gitInfo(path.dirname(abs))
+        const hb = { type: 'file', category: 'ai coding', time: timeSec, project: fi.project, branch: fi.branch, is_write: true, entity: abs, language: langOf(abs), ai_line_changes: f.added - f.deleted }
         if (first) { Object.assign(hb, tokens); first = false }
         heartbeats.push(hb)
       }
