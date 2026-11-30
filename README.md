@@ -13,7 +13,9 @@
   - 原生:`wakapi_health`、`wakapi_summary`、`wakapi_badge`、`wakapi_shields_badge`、`wakapi_activity_chart`、`wakapi_avatar`、`wakapi_metrics`
   - WakaTime 兼容:`wakapi_user`、`wakapi_summaries`、`wakapi_stats`、`wakapi_projects`、`wakapi_project`、`wakapi_all_time`、`wakapi_heartbeats`、`wakapi_user_agents`、`wakapi_statusbar`、`wakapi_leaders`
   - 写入与运维:`wakapi_send_heartbeats`、`wakapi_set_api_key`、`wakapi_credential_status`、`wakapi_api_request`
+  - 持续统计:`wakapi_tracking_start`、`wakapi_tracking_stop`、`wakapi_tracking_status`、`wakapi_tracking_send`
 - **仪表盘面板**:左侧栏出现「Wakapi」图标,点开在主区域显示:今日 / 本周 / 累计编码时长、Top 语言与项目、近 12 个月活动图;含「打开官方完整界面」按钮;每 30 秒自动刷新,也可手动刷新。
+- **持续统计(wakatime-cli)**:开启后由插件监听指定目录,文件改动时调用本机 `wakatime-cli` 上报心跳(语言/项目识别、离线缓冲、限速同步由 CLI 负责)。默认因无目录而闲置,首次用 `wakapi_tracking_start` 指定目录后会持久化,之后随 DSH 启动自动恢复。
 
 ## 安装
 
@@ -28,6 +30,10 @@
 - `apiKeyRef`:存放 API Key 的 credential 引用名,默认 `WAKAPI_API_KEY`。
 - `timeoutMs`:单次请求超时毫秒数,默认 `15000`。
 - `enablePanel`:是否启用仪表盘面板与数据路由,默认 `true`。
+- `autoStart`:DSH 启动时若已持久化监听目录则自动恢复持续统计,默认 `true`。
+- `trackingPaths`:持续统计默认监听目录(多个绝对路径用分号/换行分隔),默认空。
+- `wakatimeCliPath`:wakatime-cli 路径;留空则自动探测 `~/.wakatime` 或 PATH。
+- `heartbeatRateLimitSeconds`:心跳同步到 API 的最小间隔秒数(其余进入 CLI 离线库),默认 `120`。
 
 **API Key 只存放在 DSH credential store,不写进配置、不打印。** 在对话里调用 `wakapi_set_api_key` 写入即可;可用 `wakapi_credential_status` 查看是否已配置(不返回密钥)。
 
@@ -42,6 +48,19 @@ wakapi_send_heartbeats { "heartbeats": { "entity": "C:\\dev\\x.ts", "time": 1700
 wakapi_api_request { "method": "GET", "path": "/compat/wakatime/v1/leaders" }
 ```
 
+## 持续统计(wakatime-cli)
+
+插件内置一个文件监听器,把编码活动交给本机 `wakatime-cli` 上报(复用其语言/项目识别、离线缓冲、限速同步):
+
+```
+wakapi_tracking_start { "paths": ["D:\\dev\\github\\myproj"] }   # 开启并持久化
+wakapi_tracking_status {}                                         # 查看运行状态/发送计数
+wakapi_tracking_stop {}                                           # 停止(持久化为关闭)
+wakapi_tracking_send { "entity": "D:\\dev\\github\\myproj\\a.ts" } # 立即发一条测试心跳
+```
+
+首次 `start` 指定目录后,目录与开关写入 `~/.dsh/dsh-wakapi/tracking.json`(非敏感);之后 DSH 启动时 `autoStart` 会自动恢复。只跟踪常见代码/文本扩展名,自动忽略 `.git`、`node_modules`、`dist` 等。
+
 ## 已知限制
 
 - `wakapi_metrics` 需要实例开启 `security.expose_metrics`,否则返回 404。
@@ -49,6 +68,7 @@ wakapi_api_request { "method": "GET", "path": "/compat/wakatime/v1/leaders" }
 - `wakapi_leaders` 依赖实例排行榜配置,部分实例可能返回 500。
 - 面板「打开官方完整界面」跳转到配置的 `baseUrl`;Electron 环境下可能在本应用内打开而非系统浏览器。
 - 面板视觉最终需你在 GUI 中点开确认。
+- **持续统计**依赖本机 `wakatime-cli`(已探测 `~/.wakatime/wakatime-cli.exe`,v2.28.4);只跟踪常见代码/文本扩展名;API Key 以 `--key` 传给 CLI 子进程(不写文件/日志,但同一用户进程可见);默认每 `120s` 才向 API 同步一次(其余进 CLI 离线库);已用 `--sync-ai-disabled` 关闭 CLI 的 AI 日志扫描(否则每次会扫描本机 Pi/Zed 等日志,导致 40s+ 卡顿);会复用并上传 `~/.wakatime` 离线库中已有的心跳。
 
 ## 目录结构
 

@@ -6,6 +6,10 @@
  * panel. The API key lives only in the DSH credential store and is resolved on
  * every request; it is never written to configuration, logs, or tool output.
  */
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import Schema from '@deepseek-ai/schemastery'
@@ -18,6 +22,10 @@ export const Config = Schema.object({
   apiKeyRef: Schema.string().default('WAKAPI_API_KEY').description('存放 Wakapi API Key 的 credential 引用名'),
   timeoutMs: Schema.number().default(15000).description('单次 HTTP 请求超时(毫秒)'),
   enablePanel: Schema.boolean().default(true).description('是否注册 Web 仪表盘面板与其数据路由'),
+  autoStart: Schema.boolean().default(true).description('DSH 启动时若已持久化监听目录则自动恢复持续统计'),
+  trackingPaths: Schema.string().default('').description('持续统计默认监听目录:多个绝对路径用分号或换行分隔'),
+  wakatimeCliPath: Schema.string().default('').description('wakatime-cli 可执行文件路径;留空则自动探测 ~/.wakatime 或 PATH'),
+  heartbeatRateLimitSeconds: Schema.number().default(120).description('心跳同步到 API 的最小间隔(秒),其余缓存到 CLI 离线库'),
 })
 
 // ---------------------------------------------------------------- utilities
@@ -113,6 +121,214 @@ export function apply(ctx, config) {
     const segs = ['interval:' + (interval || 'last_30_days')]
     if (filter) segs.push(filter)
     return segs.join('/')
+  }
+
+  // -------------------------------------- continuous tracking (wakatime-cli)
+  // A file watcher feeds heartbeats to the local wakatime-cli, which detects
+  // language/project, buffers to its offline db, and rate-limits API sync.
+  const PLUGIN_VERSION = '1.0.0'
+  const TRACKING_STATE = path.join(os.homedir(), '.dsh', 'dsh-wakapi', 'tracking.json')
+  const CODE_EXT = new Set(('js,jsx,mjs,cjs,ts,tsx,py,pyw,go,rs,java,kt,kts,scala,cs,c,cpp,cc,h,hpp,m,mm,rb,php,swift,dart,lua,r,pl,pm,sh,bash,zsh,ps1,psm1,bat,cmd,sql,html,htm,css,scss,sass,less,styl,vue,svelte,astro,json,jsonc,yaml,yml,toml,ini,cfg,conf,xml,gradle,md,mdx,tex,proto,graphql,gql,ex,exs,erl,hrl,clj,cljs,hs,elm,vim,zig,nim,jl,mk,cmake,tf,hcl').split(','))
+  const EXCLUDE_SEG = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.nuxt', 'target', 'coverage', 'vendor', '__pycache__', '.venv', 'venv', '.idea', '.gradle', '.cache', '.turbo', '.svelte-kit', '.angular'])
+  const DEBOUNCE_MS = 8000
+
+  const tracking = {
+    watchers: [], enabled: false, paths: [],
+    queue: [], active: 0, sent: 0,
+    lastSentAt: null, lastError: null, lastEventAt: null,
+    timers: new Map(), lastKey: '',
+  }
+
+  function maskSecrets(s) {
+    let out = String(s == null ? '' : s)
+    if (tracking.lastKey) out = out.split(tracking.lastKey).join('***')
+    return out
+  }
+
+  function loadTrackingState() {
+    try { return JSON.parse(fs.readFileSync(TRACKING_STATE, 'utf8')) } catch { return null }
+  }
+  function saveTrackingState(enabled, paths) {
+    try {
+      fs.mkdirSync(path.dirname(TRACKING_STATE), { recursive: true })
+      fs.writeFileSync(TRACKING_STATE, JSON.stringify({ enabled: !!enabled, paths: paths || [] }, null, 2), 'utf8')
+    } catch (e) { tracking.lastError = '保存状态失败: ' + maskSecrets(e.message) }
+  }
+
+  function detectCli() {
+    const candidates = []
+    if (config.wakatimeCliPath) candidates.push(config.wakatimeCliPath)
+    const home = os.homedir()
+    candidates.push(path.join(home, '.wakatime', 'wakatime-cli.exe'))
+    candidates.push(path.join(home, '.wakatime', 'wakatime-cli-windows-amd64.exe'))
+    candidates.push(path.join(home, '.wakatime', 'wakatime-cli'))
+    try {
+      const envPath = process.env.PATH || process.env.Path || ''
+      for (const dir of envPath.split(path.delimiter)) {
+        if (!dir) continue
+        candidates.push(path.join(dir, 'wakatime-cli.exe'))
+        candidates.push(path.join(dir, 'wakatime-cli'))
+      }
+    } catch {}
+    for (const c of candidates) { try { if (c && fs.existsSync(c)) return c } catch {} }
+    return null
+  }
+
+  function parsePathsInput(v) {
+    if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean)
+    if (typeof v === 'string') return v.split(/[\n;]/).map((x) => x.trim()).filter(Boolean)
+    return []
+  }
+
+  function isTrackable(abs) {
+    const base = path.basename(abs)
+    if (!base || base.startsWith('.')) return false
+    const lower = base.toLowerCase()
+    const ext = path.extname(base).slice(1).toLowerCase()
+    if (!CODE_EXT.has(ext) && lower !== 'dockerfile' && lower !== 'makefile') return false
+    for (const s of abs.split(/[\\/]/)) if (EXCLUDE_SEG.has(s.toLowerCase())) return false
+    return true
+  }
+
+  function enqueueHeartbeat(entity, write) {
+    tracking.queue.push({ entity, write: !!write })
+    pumpQueue()
+  }
+
+  async function pumpQueue() {
+    if (tracking.active >= 1) return
+    const job = tracking.queue.shift()
+    if (!job) return
+    tracking.active++
+    try {
+      await sendViaCli(job.entity, job.write, config.heartbeatRateLimitSeconds ?? 120)
+      tracking.sent++
+      tracking.lastSentAt = new Date().toISOString()
+      tracking.lastError = null
+    } catch (e) {
+      tracking.lastError = maskSecrets(e && e.message ? e.message : e)
+    } finally {
+      tracking.active--
+      if (tracking.queue.length) pumpQueue()
+    }
+  }
+
+  async function sendViaCli(entity, write, rateLimit) {
+    const cli = detectCli()
+    if (!cli) throw new Error('未找到 wakatime-cli(可配置 wakatimeCliPath,或放到 ~/.wakatime/wakatime-cli.exe)')
+    const key = await getKey()
+    tracking.lastKey = key
+    const apiUrl = trimSlash(config.baseUrl) + '/api/v1/'
+    const args = [
+      '--entity', entity,
+      '--time', (Date.now() / 1000).toFixed(6),
+      '--plugin', 'dsh-wakapi/' + PLUGIN_VERSION,
+      '--category', 'coding',
+      '--api-url', apiUrl,
+      '--key', key,
+      '--heartbeat-rate-limit-seconds', String(rateLimit),
+      '--sync-offline-activity', '1000',
+      '--sync-ai-disabled',
+      '--timeout', '30',
+    ]
+    if (write) args.push('--write')
+    const r = await runCli(cli, args)
+    if (r.code !== 0) {
+      throw new Error('wakatime-cli 退出码 ' + r.code + (r.stderr ? ': ' + maskSecrets(r.stderr).slice(0, 300) : ''))
+    }
+    return { cli, code: r.code, stdout: maskSecrets(r.stdout).slice(0, 300) }
+  }
+
+  function runCli(cli, args) {
+    return new Promise((resolve, reject) => {
+      let stdout = '', stderr = ''
+      let child
+      try { child = spawn(cli, args, { windowsHide: true }) } catch (e) { reject(e); return }
+      const timer = setTimeout(() => { try { child.kill() } catch {} }, 60000)
+      if (child.stdout) child.stdout.on('data', (d) => { if (stdout.length < 8000) stdout += d.toString() })
+      if (child.stderr) child.stderr.on('data', (d) => { if (stderr.length < 8000) stderr += d.toString() })
+      child.on('error', (e) => { clearTimeout(timer); reject(e) })
+      child.on('close', (code) => { clearTimeout(timer); resolve({ code, stdout, stderr }) })
+    })
+  }
+
+  function onWatchEvent(root, filename, eventType) {
+    if (!filename) return
+    let abs
+    try { abs = path.isAbsolute(String(filename)) ? String(filename) : path.resolve(root, String(filename)) } catch { return }
+    if (!isTrackable(abs)) return
+    tracking.lastEventAt = new Date().toISOString()
+    const prev = tracking.timers.get(abs)
+    if (prev) clearTimeout(prev)
+    const timer = setTimeout(() => {
+      tracking.timers.delete(abs)
+      let write = eventType === 'change'
+      try { const st = fs.statSync(abs); if (!st.isFile()) return; if (eventType === 'rename') write = true } catch { return }
+      enqueueHeartbeat(abs, write)
+    }, DEBOUNCE_MS)
+    tracking.timers.set(abs, timer)
+  }
+
+  function stopWatchersInternal() {
+    for (const w of tracking.watchers) { try { w.close() } catch {} }
+    tracking.watchers = []
+    for (const t of tracking.timers.values()) clearTimeout(t)
+    tracking.timers.clear()
+    tracking.enabled = false
+  }
+
+  function startWatchers(paths) {
+    stopWatchersInternal()
+    const started = []
+    for (const root of paths) {
+      try {
+        if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) { tracking.lastError = '目录不存在: ' + root; continue }
+        const w = fs.watch(root, { recursive: true }, (evt, fn) => onWatchEvent(root, fn, evt))
+        w.on('error', (e) => { tracking.lastError = '监听错误(' + root + '): ' + maskSecrets(e.message) })
+        tracking.watchers.push(w)
+        started.push(root)
+      } catch (e) {
+        tracking.lastError = '无法监听 ' + root + ': ' + maskSecrets(e.message)
+      }
+    }
+    tracking.enabled = true
+    tracking.paths = started.slice()
+    return started
+  }
+
+  function trackingStatus() {
+    const cli = detectCli()
+    return {
+      enabled: tracking.enabled,
+      running: tracking.watchers.length > 0,
+      paths: tracking.paths,
+      cliPath: cli,
+      cliAvailable: !!cli,
+      queued: tracking.queue.length,
+      active: tracking.active,
+      sent: tracking.sent,
+      lastSentAt: tracking.lastSentAt,
+      lastEventAt: tracking.lastEventAt,
+      lastError: tracking.lastError,
+      rateLimitSeconds: config.heartbeatRateLimitSeconds ?? 120,
+    }
+  }
+
+  function startTracking(pathsInput) {
+    let paths = parsePathsInput(pathsInput)
+    if (!paths.length) paths = tracking.paths.slice()
+    if (!paths.length) paths = parsePathsInput(config.trackingPaths)
+    if (!paths.length) throw new Error('未指定监听目录:请传入 paths(绝对路径数组)或在配置 trackingPaths 中填写')
+    const started = startWatchers(paths)
+    if (!started.length) throw new Error('没有成功监听任何目录,请检查路径: ' + (tracking.lastError || ''))
+    saveTrackingState(true, started)
+    return trackingStatus()
+  }
+
+  function stopTracking() {
+    stopWatchersInternal()
+    saveTrackingState(false, tracking.paths)
+    return trackingStatus()
   }
 
   // ---------------------------------------------------------------- tool defs
@@ -378,6 +594,38 @@ export function apply(ctx, config) {
     },
   })
 
+  defs.push({
+    name: 'wakapi_tracking_start',
+    description:
+      '开启持续统计:监听指定目录(绝对路径数组),文件改动时调用本机 wakatime-cli 发心跳(语言/项目识别、离线缓冲、限速同步由 CLI 负责)。paths 缺省用上次/配置目录;目录与开关状态会持久化,autoStart 时会话重启自动恢复。',
+    parameters: { paths: { type: 'array', items: { type: 'string' }, description: '要监听的目录绝对路径数组(可选)' } },
+    run: async (a) => asJson(startTracking(a.paths)),
+  })
+
+  defs.push({
+    name: 'wakapi_tracking_stop',
+    description: '停止持续统计(关闭文件监听;持久化为关闭,下次启动不再自动恢复)。',
+    parameters: {},
+    run: async () => asJson(stopTracking()),
+  })
+
+  defs.push({
+    name: 'wakapi_tracking_status',
+    description: '查看持续统计状态:是否运行、监听目录、wakatime-cli 路径、发送计数、最近事件/错误等。',
+    parameters: {},
+    run: async () => asJson(trackingStatus()),
+  })
+
+  defs.push({
+    name: 'wakapi_tracking_send',
+    description: '立即用 wakatime-cli 发送一条测试心跳(用于验证/手动上报);entity 为文件绝对路径。',
+    parameters: {
+      entity: { type: 'string', required: true, description: '文件绝对路径' },
+      write: { type: 'boolean', description: '是否标记为写入' },
+    },
+    run: async (a) => asJson({ ok: true, ...(await sendViaCli(a.entity, !!a.write, 0)) }),
+  })
+
   const makeTool = (d) => defineTool({
     name: d.name,
     description: d.description,
@@ -466,7 +714,7 @@ export function apply(ctx, config) {
   async function getDashboard() {
     const core = await getCore()
     ensureMonthly() // fire-and-forget; panel shows cached/zero until it is ready
-    return { ok: true, serverUrl: trimSlash(config.baseUrl), generatedAt: new Date().toISOString(), ...core, monthly: currentMonthly() }
+    return { ok: true, serverUrl: trimSlash(config.baseUrl), generatedAt: new Date().toISOString(), ...core, monthly: currentMonthly(), tracking: trackingStatus() }
   }
 
   // Warm caches at startup so the first open is instant when Wakapi is reachable.
@@ -498,5 +746,17 @@ export function apply(ctx, config) {
         }
       },
     }), 'wakapi: dashboard route')
+  }
+
+  // Restore / auto-start continuous tracking.
+  const savedState = loadTrackingState()
+  const initialEnabled = savedState && typeof savedState.enabled === 'boolean' ? savedState.enabled : !!config.autoStart
+  const initialPaths = (savedState && Array.isArray(savedState.paths) && savedState.paths.length)
+    ? savedState.paths
+    : parsePathsInput(config.trackingPaths)
+  tracking.paths = initialPaths.slice()
+  ctx.effect(() => () => stopWatchersInternal(), 'wakapi: tracking cleanup')
+  if (initialEnabled && initialPaths.length) {
+    ctx.effect(() => { startWatchers(initialPaths); return () => stopWatchersInternal() }, 'wakapi: tracking watchers')
   }
 }

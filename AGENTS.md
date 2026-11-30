@@ -40,5 +40,6 @@
 ## 知识沉淀
 
 - 依赖安装命令:本 bundle 无运行时依赖(`@deepseek-ai/*` 由 DSH 安装提供),无需 pnpm install。
+- 持续统计依赖本机 `wakatime-cli`(`~/.wakatime/wakatime-cli.exe`,v2.28.4);调用时用 `--key` 传参、不落盘;清单与用法见 README。
 - 重大技术决策在 `docs/decisions.md` 记一行:日期、决策、为什么、放弃什么。
 - README 面向用户维护:项目是什么、怎么安装、怎么用,保持非程序员能看懂。
