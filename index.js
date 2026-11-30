@@ -367,9 +367,31 @@ export function apply(ctx, config) {
   const ai = {
     enabled: config.aiReportEnabled !== false,
     sessions: 0, turns: 0, lastReportAt: null, lastError: null,
-    pending: [], flushing: false, states: new WeakMap(), gitCache: new Map(),
+    pending: [], flushing: false, states: new Map(), gitCache: new Map(),
   }
   const lastFileBySession = new Map() // session.id -> abs path of the most recent changed file
+  const AI_STATE_FILE = path.join(os.homedir(), '.dsh', 'dsh-wakapi', 'ai-state.json')
+
+  // Persist per-session turn buffers so reinstalling/reloading the Host plugin mid-turn
+  // does not discard the turn (otherwise that turn would never report).
+  function saveAiState() {
+    try {
+      fs.mkdirSync(path.dirname(AI_STATE_FILE), { recursive: true })
+      const states = {}
+      for (const [id, s] of ai.states) states[id] = s
+      const lastFiles = {}
+      for (const [id, v] of lastFileBySession) lastFiles[id] = v
+      fs.writeFileSync(AI_STATE_FILE, JSON.stringify({ v: 1, states, lastFiles }))
+    } catch {}
+  }
+  function loadAiState() {
+    try {
+      const obj = JSON.parse(fs.readFileSync(AI_STATE_FILE, 'utf8'))
+      if (obj && obj.states) for (const [id, s] of Object.entries(obj.states)) ai.states.set(id, s)
+      if (obj && obj.lastFiles) for (const [id, v] of Object.entries(obj.lastFiles)) lastFileBySession.set(id, v)
+    } catch {}
+  }
+  loadAiState()
   const LANG_BY_EXT = { js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', ts: 'TypeScript', tsx: 'TypeScript', py: 'Python', go: 'Go', rs: 'Rust', java: 'Java', kt: 'Kotlin', kts: 'Kotlin', cs: 'C#', c: 'C', h: 'C', cpp: 'C++', cc: 'C++', hpp: 'C++', rb: 'Ruby', php: 'PHP', swift: 'Swift', dart: 'Dart', lua: 'Lua', sh: 'Bash', bash: 'Bash', zsh: 'Bash', ps1: 'PowerShell', sql: 'SQL', html: 'HTML', htm: 'HTML', css: 'CSS', scss: 'SCSS', sass: 'SCSS', less: 'Less', vue: 'Vue', svelte: 'Svelte', astro: 'Astro', json: 'JSON', jsonc: 'JSON', yaml: 'YAML', yml: 'YAML', toml: 'TOML', ini: 'INI', xml: 'XML', md: 'Markdown', mdx: 'Markdown', tex: 'TeX', proto: 'Protocol Buffer', graphql: 'GraphQL', gql: 'GraphQL' }
   const langOf = (p) => LANG_BY_EXT[path.extname(p || '').slice(1).toLowerCase()] || ''
 
@@ -402,9 +424,9 @@ export function apply(ctx, config) {
   }
 
   async function flushTurn(session, st, endTime) {
-    if (!st || st.flushed) return
+    if (!st || st.flushed) { if (st) { ai.states.delete(session.id); saveAiState() } return }
     st.flushed = true
-    if (!ai.enabled) return
+    if (!ai.enabled) { ai.states.delete(session.id); saveAiState(); return }
     const wd = ctx.get('workingDirectory')
     const cwd = (session.header && session.header.cwd) || (wd && wd.get ? wd.get(session) : '') || process.cwd()
     let files = []
@@ -416,21 +438,27 @@ export function apply(ctx, config) {
       } catch {}
     }
     const timeSec = Math.round((endTime || Date.now()) / 1000)
+    const startSec = Math.round((st.startTime || endTime || Date.now()) / 1000)
     const tokens = { ai_model: st.model || '', ai_session: String(session.id), ai_input_tokens: st.inputTokens | 0, ai_output_tokens: st.outputTokens | 0, ai_cached_input_tokens: (st.cacheRead | 0) + (st.cacheWrite | 0), ai_prompt_length: st.promptChars | 0 }
+    const hbFor = (abs, time, lineChanges, isWrite) => {
+      const fi = gitInfo(path.dirname(abs))
+      return { type: 'file', category: 'ai coding', time, project: fi.project, branch: fi.branch, is_write: !!isWrite, entity: abs, language: langOf(abs) || 'Text', ai_line_changes: lineChanges }
+    }
     const heartbeats = []
     if (files.length) {
-      let first = true
-      let lastAbs = ''
-      for (const f of files) {
-        if (!f.path) continue
-        const abs = path.isAbsolute(f.path) ? f.path : path.join(cwd, f.path)
-        const fi = gitInfo(path.dirname(abs))
-        const hb = { type: 'file', category: 'ai coding', time: timeSec, project: fi.project, branch: fi.branch, is_write: true, entity: abs, language: langOf(abs) || 'Text', ai_line_changes: f.added - f.deleted }
-        if (first) { Object.assign(hb, tokens); first = false }
-        heartbeats.push(hb)
-        lastAbs = abs
+      const list = []
+      for (const f of files) { if (f.path) list.push({ abs: path.isAbsolute(f.path) ? f.path : path.join(cwd, f.path), added: f.added, deleted: f.deleted }) }
+      if (list.length) {
+        // Start anchor on the primary file so Wakapi credits the turn's wall-clock duration.
+        if (timeSec > startSec) heartbeats.push(hbFor(list[0].abs, startSec, 0, false))
+        let first = true
+        for (const it of list) {
+          const hb = hbFor(it.abs, timeSec, it.added - it.deleted, true)
+          if (first) { Object.assign(hb, tokens); first = false }
+          heartbeats.push(hb)
+        }
+        lastFileBySession.set(session.id, list[0].abs)
       }
-      if (lastAbs) lastFileBySession.set(session.id, lastAbs)
     }
     if (!heartbeats.length) {
       // Pure chat turn (no file edits): attribute this turn's tokens to the most recent
@@ -438,17 +466,24 @@ export function apply(ctx, config) {
       // entirely — do not invent a synthetic entity.
       const prev = lastFileBySession.get(session.id)
       if (prev) {
-        const fi = gitInfo(path.dirname(prev))
-        heartbeats.push({ type: 'file', category: 'ai coding', time: timeSec, project: fi.project, branch: fi.branch, is_write: true, entity: prev, language: langOf(prev) || 'Text', ai_line_changes: 0, ...tokens })
+        if (timeSec > startSec) heartbeats.push(hbFor(prev, startSec, 0, false))
+        const hb = hbFor(prev, timeSec, 0, true)
+        Object.assign(hb, tokens)
+        heartbeats.push(hb)
       }
     }
-    if (!heartbeats.length) return
     try {
-      await deliverAi(heartbeats)
-      ai.turns++
-      ai.lastReportAt = new Date().toISOString()
-      ai.lastError = null
+      if (heartbeats.length) {
+        await deliverAi(heartbeats)
+        ai.turns++
+        ai.lastReportAt = new Date().toISOString()
+        ai.lastError = null
+      }
     } catch (e) { ai.lastError = maskSecrets(e && e.message ? e.message : e) }
+    finally {
+      ai.states.delete(session.id)
+      saveAiState()
+    }
   }
 
   function aiStatus() {
@@ -462,23 +497,27 @@ export function apply(ctx, config) {
       const h = session.header || {}
       if (h.origin === 'subagent' || (h.delegationDepth || 0) > 0) return
       if (event.type === 'turn/start') {
-        ai.states.set(session, { turn: event.data.turn, promptChars: 0, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, model: '', changesSeq: undefined, startTime: event.time, flushed: false })
+        ai.states.set(session.id, { turn: event.data.turn, promptChars: 0, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, model: '', changesSeq: undefined, startTime: event.time, flushed: false })
         ai.sessions++
+        saveAiState()
         return
       }
-      const st = ai.states.get(session)
+      const st = ai.states.get(session.id)
       if (!st) return
       if (event.type === 'user/message') {
         if (event.data && event.data.source && event.data.source.kind === 'user' && Array.isArray(event.data.content)) {
           for (const b of event.data.content) if (b && b.type === 'text' && typeof b.text === 'string') st.promptChars += [...b.text].length
         }
+        saveAiState()
       } else if (event.type === 'assistant/message') {
         const u = event.data && event.data.usage
         if (u) { st.inputTokens += u.inputTokens || 0; st.outputTokens += u.outputTokens || 0; st.cacheRead += u.cacheReadTokens || 0; st.cacheWrite += u.cacheWriteTokens || 0 }
         const src = event.data && event.data.message && event.data.message.source
         if (src && src.provider) st.model = src.model ? (src.provider + '/' + src.model) : String(src.provider)
+        saveAiState()
       } else if (event.type === 'workspace/changes') {
         st.changesSeq = event.seq
+        saveAiState()
       } else if (event.type === 'turn/end') {
         void flushTurn(session, st, event.time)
       }
