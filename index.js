@@ -421,10 +421,13 @@ export function apply(ctx, config) {
       const m = String(dateStr).slice(0, 7)
       monthlyMap.set(m, (monthlyMap.get(m) || 0) + secs)
     }
-    const monthly = Array.from(monthlyMap.entries())
-      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
-      .slice(-12)
-      .map(([month, seconds]) => ({ month, seconds: Math.round(seconds) }))
+    const now = new Date()
+    const monthKeys = []
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))
+      monthKeys.push(d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0'))
+    }
+    const monthly = monthKeys.map((m) => ({ month: m, seconds: Math.round(monthlyMap.get(m) || 0) }))
     return {
       ok: true, serverUrl, generatedAt: new Date().toISOString(),
       today: { seconds: Math.round(todaySec) },

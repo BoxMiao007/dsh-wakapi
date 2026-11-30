@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
                   title: m.month + ': ' + fmt(m.seconds),
                   style: { width: '100%', height: Math.max(2, (m.seconds / max) * 100) + 'px', background: COLORS.accent, borderRadius: 3 },
                 }),
-                h('div', { style: { fontSize: 9, color: COLORS.sub, marginTop: 4, whiteSpace: 'nowrap' } }, m.month.slice(2))))))
+                h('div', { style: { fontSize: 9, color: COLORS.sub, marginTop: 4, whiteSpace: 'nowrap' } }, m.month.slice(5))))))
     }
 
     function Panel() {
@@ -122,25 +122,20 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'layout'],
+      inject: ['slots'],
       apply(ctx) {
-        const open = () => { try { ctx.layout.selectPanel('wakapi') } catch (_) {} }
-        // Clicking the sidebar icon opens the dashboard panel.
-        function SidebarButton() {
-          return h('div', {
-            title: 'Wakapi', role: 'button', tabIndex: 0,
-            onClick: open,
-            onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') open() },
-            style: { display: 'flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 36, cursor: 'pointer' },
-          }, h('svg', { viewBox: '0 0 36 36', width: 24, height: 24, 'aria-hidden': true },
-            h('rect', { x: 6, y: 20, width: 5, height: 10, rx: 1.5, fill: '#247bbf' }),
-            h('rect', { x: 15.5, y: 13, width: 5, height: 17, rx: 1.5, fill: '#2f8fd6' }),
-            h('rect', { x: 25, y: 7, width: 5, height: 23, rx: 1.5, fill: '#5bb0ef' })))
+        // The sidebar owns the button, label and selected state; this is only its icon.
+        function WakapiIcon({ size }) {
+          const s = typeof size === 'number' ? size : 20
+          return h('svg', { viewBox: '0 0 24 24', width: s, height: s, 'aria-hidden': true, focusable: 'false', style: { display: 'block' } },
+            h('rect', { x: 3, y: 13, width: 4, height: 8, rx: 1, fill: 'currentColor' }),
+            h('rect', { x: 10, y: 8, width: 4, height: 13, rx: 1, fill: 'currentColor', opacity: 0.85 }),
+            h('rect', { x: 17, y: 4, width: 4, height: 17, rx: 1, fill: 'currentColor', opacity: 0.7 }))
         }
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: 'wakapi' }, Panel))
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist', id: 'wakapi', order: 40, label: () => 'Wakapi',
-        }, SidebarButton))
+        }, WakapiIcon))
       },
     }
   },
