@@ -392,57 +392,93 @@ export function apply(ctx, config) {
 
   // -------------------------------------------------------- dashboard route
 
-  async function computeDashboard() {
-    const serverUrl = trimSlash(config.baseUrl)
-    const [today, week, allTime, summary30, summaries12] = await Promise.all([
-      request('/compat/wakatime/v1/users/current/stats/today'),
-      request('/compat/wakatime/v1/users/current/stats/week'),
-      request('/compat/wakatime/v1/users/current/all_time_since_today'),
-      request('/summary', { query: { interval: 'last_30_days' } }),
-      request('/compat/wakatime/v1/users/current/summaries', { query: { range: 'last_12_months' } }),
-    ])
-    const num = (v) => (typeof v === 'number' && isFinite(v) ? v : Number(v) || 0)
-    const todaySec = num(today.data?.data?.total_seconds)
-    const weekSec = num(week.data?.data?.total_seconds)
-    const allTimeSec = num(allTime.data?.data?.total_seconds)
-    const topList = (arr) => (Array.isArray(arr) ? arr : [])
-      .map((x) => ({ name: String(x.key ?? x.name ?? ''), seconds: num(x.total ?? x.total_seconds) }))
-      .filter((x) => x.name)
-      .sort((a, b) => b.seconds - a.seconds)
-      .slice(0, 5)
-    const languages = topList(summary30.data?.languages)
-    const projects = topList(summary30.data?.projects)
-    const monthlyMap = new Map()
-    const days = Array.isArray(summaries12.data?.data) ? summaries12.data.data : []
-    for (const day of days) {
-      const dateStr = day?.range?.date || day?.range?.start || ''
-      const secs = num(day?.grand_total?.total_seconds ?? day?.grand_total?.seconds)
-      if (!dateStr) continue
-      const m = String(dateStr).slice(0, 7)
-      monthlyMap.set(m, (monthlyMap.get(m) || 0) + secs)
-    }
+  const num = (v) => (typeof v === 'number' && isFinite(v) ? v : Number(v) || 0)
+  const topList = (arr) => (Array.isArray(arr) ? arr : [])
+    .map((x) => ({ name: String(x.key ?? x.name ?? ''), seconds: num(x.total ?? x.total_seconds) }))
+    .filter((x) => x.name)
+    .sort((a, b) => b.seconds - a.seconds)
+    .slice(0, 5)
+  const monthKeys = () => {
     const now = new Date()
-    const monthKeys = []
+    const keys = []
     for (let i = 11; i >= 0; i--) {
       const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))
-      monthKeys.push(d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0'))
+      keys.push(d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0'))
     }
-    const monthly = monthKeys.map((m) => ({ month: m, seconds: Math.round(monthlyMap.get(m) || 0) }))
+    return keys
+  }
+  const zeroMonthly = () => monthKeys().map((m) => ({ month: m, seconds: 0 }))
+
+  // Fast core: four lightweight calls (~120-140 ms each) -> ~150 ms total.
+  let coreCache = { at: 0, data: null, inflight: null }
+  const CORE_TTL_MS = 20000
+  async function computeCore() {
+    const [today, week, allTime, summary30] = await Promise.all([
+      request('/compat/wakatime/v1/users/current/stats/today').catch(() => null),
+      request('/compat/wakatime/v1/users/current/stats/week').catch(() => null),
+      request('/compat/wakatime/v1/users/current/all_time_since_today').catch(() => null),
+      request('/summary', { query: { interval: 'last_30_days' } }).catch(() => null),
+    ])
+    if (!today && !week && !allTime && !summary30) await getKey() // surface missing-key/network as an error
     return {
-      ok: true, serverUrl, generatedAt: new Date().toISOString(),
-      today: { seconds: Math.round(todaySec) },
-      week: { seconds: Math.round(weekSec) },
-      allTime: { seconds: Math.round(allTimeSec) },
-      languages, projects, monthly,
+      today: { seconds: Math.round(num(today?.data?.data?.total_seconds)) },
+      week: { seconds: Math.round(num(week?.data?.data?.total_seconds)) },
+      allTime: { seconds: Math.round(num(allTime?.data?.data?.total_seconds)) },
+      languages: topList(summary30?.data?.languages),
+      projects: topList(summary30?.data?.projects),
     }
   }
+  async function getCore() {
+    const now = Date.now()
+    if (coreCache.data && now - coreCache.at < CORE_TTL_MS) return coreCache.data
+    if (coreCache.inflight) return coreCache.inflight
+    const p = computeCore().then((d) => { coreCache.data = d; coreCache.at = Date.now(); return d }).finally(() => { coreCache.inflight = null })
+    coreCache.inflight = p
+    return p
+  }
+
+  // Monthly is heavy (~2.6 s server-side for 12 months of daily summaries).
+  // Cache it for 10 minutes, compute in the background, never block the open.
+  let monthlyCache = { at: 0, data: null, inflight: null }
+  const MONTHLY_TTL_MS = 10 * 60 * 1000
+  async function computeMonthly() {
+    const r = await request('/compat/wakatime/v1/users/current/summaries', { query: { range: 'last_12_months' } })
+    const map = new Map()
+    const days = Array.isArray(r?.data?.data) ? r.data.data : []
+    for (const day of days) {
+      const dateStr = day?.range?.date || day?.range?.start || ''
+      if (!dateStr) continue
+      const k = String(dateStr).slice(0, 7)
+      map.set(k, (map.get(k) || 0) + num(day?.grand_total?.total_seconds ?? day?.grand_total?.seconds))
+    }
+    return monthKeys().map((m) => ({ month: m, seconds: Math.round(map.get(m) || 0) }))
+  }
+  function ensureMonthly() {
+    if (monthlyCache.data && Date.now() - monthlyCache.at < MONTHLY_TTL_MS) return
+    if (monthlyCache.inflight) return
+    monthlyCache.inflight = computeMonthly()
+      .then((d) => { monthlyCache.data = d; monthlyCache.at = Date.now() })
+      .catch(() => {})
+      .finally(() => { monthlyCache.inflight = null })
+  }
+  const currentMonthly = () => monthlyCache.data || zeroMonthly()
+
+  async function getDashboard() {
+    const core = await getCore()
+    ensureMonthly() // fire-and-forget; panel shows cached/zero until it is ready
+    return { ok: true, serverUrl: trimSlash(config.baseUrl), generatedAt: new Date().toISOString(), ...core, monthly: currentMonthly() }
+  }
+
+  // Warm caches at startup so the first open is instant when Wakapi is reachable.
+  void getCore().catch(() => {})
+  ensureMonthly()
 
   // Extra tool exposing the same aggregation the Web panel renders (also usable by the agent).
   ctx.effect(() => ctx.tools.register(makeTool({
     name: 'wakapi_dashboard',
     description: '仪表盘数据聚合:今日/本周/累计时长、Top 语言/项目(近 30 天)、近 12 个月活动。面板使用同一数据源。',
     parameters: {},
-    run: async () => asJson(await computeDashboard()),
+    run: async () => asJson(await getDashboard()),
   })), 'wakapi: tool wakapi_dashboard')
 
   const connection = ctx.connection
@@ -454,7 +490,7 @@ export function apply(ctx, config) {
       fetch: async () => {
         const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }
         try {
-          const data = await computeDashboard()
+          const data = await getDashboard()
           return new Response(JSON.stringify(data), { status: 200, headers })
         } catch (e) {
           const needKey = /未配置/.test(String(e?.message || ''))
