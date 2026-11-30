@@ -409,12 +409,12 @@ export function apply(ctx, config) {
         if (!f.path) continue
         const abs = path.isAbsolute(f.path) ? f.path : path.join(cwd, f.path)
         const fi = gitInfo(path.dirname(abs))
-        const hb = { type: 'file', category: 'ai coding', time: timeSec, project: fi.project, branch: fi.branch, is_write: true, entity: abs, language: langOf(abs), ai_line_changes: f.added - f.deleted }
+        const hb = { type: 'file', category: 'ai coding', time: timeSec, project: fi.project, branch: fi.branch, is_write: true, entity: abs, language: langOf(abs) || 'Text', ai_line_changes: f.added - f.deleted }
         if (first) { Object.assign(hb, tokens); first = false }
         heartbeats.push(hb)
       }
     }
-    if (!heartbeats.length) heartbeats.push({ ...base, entity: path.join(cwd, '.dsh-ai-session'), language: '', ai_line_changes: 0, ...tokens })
+    if (!heartbeats.length) heartbeats.push({ ...base, entity: path.join(cwd, '.dsh-ai-session'), language: 'Text', ai_line_changes: 0, ...tokens })
     try {
       await deliverAi(heartbeats)
       ai.turns++
@@ -692,8 +692,14 @@ export function apply(ctx, config) {
       heartbeats: { type: 'json', required: true, description: '单个心跳对象或心跳数组' },
     },
     run: async (a, exec) => {
+      const list = Array.isArray(a.heartbeats) ? a.heartbeats : [a.heartbeats]
+      const enriched = list.map((hb) => {
+        if (!hb || typeof hb !== 'object') return hb
+        const language = hb.language || (hb.entity ? (langOf(hb.entity) || 'Text') : 'Text')
+        return { ...hb, language }
+      })
       const r = await request('/compat/wakatime/v1/users/' + enc(userOrCurrent(a.user)) + '/heartbeats.bulk', {
-        method: 'POST', body: a.heartbeats, signal: exec?.signal,
+        method: 'POST', body: enriched, signal: exec?.signal,
       })
       return textResult(r)
     },
@@ -782,7 +788,7 @@ export function apply(ctx, config) {
       const entity = a.entity || path.join(cwd, '.dsh-ai-probe')
       const hb = {
         entity, type: 'file', category: 'ai coding', time: Math.round(Date.now() / 1000),
-        project: gi.project, branch: gi.branch, language: langOf(entity), is_write: true,
+        project: gi.project, branch: gi.branch, language: langOf(entity) || 'Text', is_write: true,
         ai_line_changes: 3, ai_model: 'dsh-wakapi/probe', ai_session: 'probe-' + Date.now(),
         ai_input_tokens: 12, ai_output_tokens: 34, ai_cached_input_tokens: 0, ai_prompt_length: 56,
       }
