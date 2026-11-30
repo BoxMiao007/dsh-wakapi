@@ -6,7 +6,7 @@
  * panel. The API key lives only in the DSH credential store and is resolved on
  * every request; it is never written to configuration, logs, or tool output.
  */
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -26,6 +26,7 @@ export const Config = Schema.object({
   trackingPaths: Schema.string().default('').description('持续统计默认监听目录:多个绝对路径用分号或换行分隔'),
   wakatimeCliPath: Schema.string().default('').description('wakatime-cli 可执行文件路径;留空则自动探测 ~/.wakatime 或 PATH'),
   heartbeatRateLimitSeconds: Schema.number().default(120).description('心跳同步到 API 的最小间隔(秒),其余缓存到 CLI 离线库'),
+  aiReportEnabled: Schema.boolean().default(true).description('是否上报 DSH 会话的「AI 编码」活动(文件改动/行数/token/模型)到 Wakapi'),
 })
 
 // ---------------------------------------------------------------- utilities
@@ -331,6 +332,132 @@ export function apply(ctx, config) {
     return trackingStatus()
   }
 
+  // ------------------------------------------------ AI coding reporter (DSH sessions)
+  // Modeled on WakaTime's claude-code/opencode integrations: fold each DSH turn's
+  // file edits, added/deleted lines, tokens, prompt length and model, then POST
+  // them as `ai coding` heartbeats directly to Wakapi (its heartbeat API accepts
+  // the ai_* fields; wakatime-cli --extra-heartbeats does not carry them).
+  const ai = {
+    enabled: config.aiReportEnabled !== false,
+    sessions: 0, turns: 0, lastReportAt: null, lastError: null,
+    pending: [], flushing: false, states: new WeakMap(), gitCache: new Map(),
+  }
+  const LANG_BY_EXT = { js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript', ts: 'TypeScript', tsx: 'TypeScript', py: 'Python', go: 'Go', rs: 'Rust', java: 'Java', kt: 'Kotlin', kts: 'Kotlin', cs: 'C#', c: 'C', h: 'C', cpp: 'C++', cc: 'C++', hpp: 'C++', rb: 'Ruby', php: 'PHP', swift: 'Swift', dart: 'Dart', lua: 'Lua', sh: 'Bash', bash: 'Bash', zsh: 'Bash', ps1: 'PowerShell', sql: 'SQL', html: 'HTML', htm: 'HTML', css: 'CSS', scss: 'SCSS', sass: 'SCSS', less: 'Less', vue: 'Vue', svelte: 'Svelte', astro: 'Astro', json: 'JSON', jsonc: 'JSON', yaml: 'YAML', yml: 'YAML', toml: 'TOML', ini: 'INI', xml: 'XML', md: 'Markdown', mdx: 'Markdown', tex: 'TeX', proto: 'Protocol Buffer', graphql: 'GraphQL', gql: 'GraphQL' }
+  const langOf = (p) => LANG_BY_EXT[path.extname(p || '').slice(1).toLowerCase()] || ''
+
+  function gitInfo(cwd) {
+    const now = Date.now()
+    const hit = ai.gitCache.get(cwd)
+    if (hit && now - hit.at < 60000) return hit
+    let project = path.basename(path.resolve(cwd || '.'))
+    let branch = ''
+    try {
+      const env = { ...process.env, GIT_CONFIG_COUNT: '0', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' }
+      const opts = { encoding: 'utf8', timeout: 3000, env, windowsHide: true }
+      const top = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], opts)
+      if (top.status === 0 && top.stdout && top.stdout.trim()) project = path.basename(top.stdout.trim())
+      const br = spawnSync('git', ['-C', cwd, 'symbolic-ref', '--short', '-q', 'HEAD'], opts)
+      if (br.status === 0 && br.stdout && br.stdout.trim()) branch = br.stdout.trim()
+    } catch {}
+    const info = { at: now, project, branch }
+    ai.gitCache.set(cwd, info)
+    return info
+  }
+
+  async function deliverAi(heartbeats) {
+    try {
+      await request('/compat/wakatime/v1/users/current/heartbeats.bulk', { method: 'POST', body: heartbeats })
+    } catch (e) {
+      ai.pending.push(...heartbeats)
+      throw e
+    }
+  }
+
+  async function flushTurn(session, st, endTime) {
+    if (!st || st.flushed) return
+    st.flushed = true
+    if (!ai.enabled) return
+    const wd = ctx.get('workingDirectory')
+    const cwd = (session.header && session.header.cwd) || (wd && wd.get ? wd.get(session) : '') || process.cwd()
+    const gi = gitInfo(cwd)
+    let files = []
+    const wc = ctx.get('workspaceChanges')
+    if (wc && st.changesSeq !== undefined) {
+      try {
+        const s = wc.summary(session.id, st.changesSeq)
+        if (s && Array.isArray(s.files)) files = s.files.map((f) => ({ path: String(f.path || ''), added: Number(f.added) || 0, deleted: Number(f.deleted) || 0 }))
+      } catch {}
+    }
+    const timeSec = Math.round((endTime || Date.now()) / 1000)
+    const base = { type: 'file', category: 'ai coding', time: timeSec, project: gi.project, branch: gi.branch, is_write: true }
+    const tokens = { ai_model: st.model || '', ai_session: String(session.id), ai_input_tokens: st.inputTokens | 0, ai_output_tokens: st.outputTokens | 0, ai_cached_input_tokens: (st.cacheRead | 0) + (st.cacheWrite | 0), ai_prompt_length: st.promptChars | 0 }
+    const heartbeats = []
+    if (files.length) {
+      let first = true
+      for (const f of files) {
+        if (!f.path) continue
+        const abs = path.isAbsolute(f.path) ? f.path : path.join(cwd, f.path)
+        const hb = { ...base, entity: abs, language: langOf(abs), ai_line_changes: f.added - f.deleted }
+        if (first) { Object.assign(hb, tokens); first = false }
+        heartbeats.push(hb)
+      }
+    }
+    if (!heartbeats.length) heartbeats.push({ ...base, entity: path.join(cwd, '.dsh-ai-session'), language: '', ai_line_changes: 0, ...tokens })
+    try {
+      await deliverAi(heartbeats)
+      ai.turns++
+      ai.lastReportAt = new Date().toISOString()
+      ai.lastError = null
+    } catch (e) { ai.lastError = maskSecrets(e && e.message ? e.message : e) }
+  }
+
+  function aiStatus() {
+    return { enabled: ai.enabled, sessionsSeen: ai.sessions, turnsReported: ai.turns, lastReportAt: ai.lastReportAt, lastError: ai.lastError, pending: ai.pending.length }
+  }
+
+  // Feed: every live top-level session's committed events.
+  ctx.effect(() => ctx.on('session/event', (session, event) => {
+    try {
+      if (!ai.enabled) return
+      const h = session.header || {}
+      if (h.origin === 'subagent' || (h.delegationDepth || 0) > 0) return
+      if (event.type === 'turn/start') {
+        ai.states.set(session, { turn: event.data.turn, promptChars: 0, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, model: '', changesSeq: undefined, startTime: event.time, flushed: false })
+        ai.sessions++
+        return
+      }
+      const st = ai.states.get(session)
+      if (!st) return
+      if (event.type === 'user/message') {
+        if (event.data && event.data.source && event.data.source.kind === 'user' && Array.isArray(event.data.content)) {
+          for (const b of event.data.content) if (b && b.type === 'text' && typeof b.text === 'string') st.promptChars += [...b.text].length
+        }
+      } else if (event.type === 'assistant/message') {
+        const u = event.data && event.data.usage
+        if (u) { st.inputTokens += u.inputTokens || 0; st.outputTokens += u.outputTokens || 0; st.cacheRead += u.cacheReadTokens || 0; st.cacheWrite += u.cacheWriteTokens || 0 }
+        const src = event.data && event.data.message && event.data.message.source
+        if (src && src.provider) st.model = src.model ? (src.provider + '/' + src.model) : String(src.provider)
+      } else if (event.type === 'workspace/changes') {
+        st.changesSeq = event.seq
+      } else if (event.type === 'turn/end') {
+        void flushTurn(session, st, event.time)
+      }
+    } catch (e) { ai.lastError = maskSecrets(e && e.message ? e.message : e) }
+  }), 'wakapi: ai session events')
+
+  // Retry queued AI heartbeats when Wakapi was temporarily unreachable.
+  ctx.effect(() => {
+    const timer = setInterval(() => {
+      if (!ai.pending.length || ai.flushing) return
+      ai.flushing = true
+      const batch = ai.pending.splice(0, ai.pending.length)
+      request('/compat/wakatime/v1/users/current/heartbeats.bulk', { method: 'POST', body: batch })
+        .catch((e) => { ai.pending.unshift(...batch); ai.lastError = maskSecrets(e && e.message ? e.message : e) })
+        .finally(() => { ai.flushing = false })
+    }, 60000)
+    return () => clearInterval(timer)
+  }, 'wakapi: ai retry')
+
   // ---------------------------------------------------------------- tool defs
 
   const defs = []
@@ -624,6 +751,32 @@ export function apply(ctx, config) {
       write: { type: 'boolean', description: '是否标记为写入' },
     },
     run: async (a) => asJson({ ok: true, ...(await sendViaCli(a.entity, !!a.write, 0)) }),
+  })
+
+  defs.push({
+    name: 'wakapi_ai_status',
+    description: '查看 DSH「AI 编码」上报状态:是否启用、已见会话数、已上报 turn 数、最近上报时间、最近错误、待重试条数。',
+    parameters: {},
+    run: async () => asJson(aiStatus()),
+  })
+
+  defs.push({
+    name: 'wakapi_ai_probe',
+    description: '发送一条样例 ai coding 心跳(验证 Wakapi 接受 ai_* 字段与投递链路);entity 可指定文件绝对路径。',
+    parameters: { entity: { type: 'string', description: '文件绝对路径(可选)' } },
+    run: async (a) => {
+      const cwd = a.entity ? path.dirname(a.entity) : process.cwd()
+      const gi = gitInfo(cwd)
+      const entity = a.entity || path.join(cwd, '.dsh-ai-probe')
+      const hb = {
+        entity, type: 'file', category: 'ai coding', time: Math.round(Date.now() / 1000),
+        project: gi.project, branch: gi.branch, language: langOf(entity), is_write: true,
+        ai_line_changes: 3, ai_model: 'dsh-wakapi/probe', ai_session: 'probe-' + Date.now(),
+        ai_input_tokens: 12, ai_output_tokens: 34, ai_cached_input_tokens: 0, ai_prompt_length: 56,
+      }
+      await deliverAi([hb])
+      return asJson({ ok: true, heartbeat: hb })
+    },
   })
 
   const makeTool = (d) => defineTool({

@@ -7,4 +7,5 @@
 - 2026-11-30 · API Key 只存 DSH credential store,经 `wakapi_set_api_key` 写入 · 配置可同步/可展示,密钥不落配置与日志 · 放弃"把 Key 写进配置或环境变量引用"。
 - 2026-11-30 · 在 package.json 声明 `peerDependencies`(`@deepseek-ai/dsh-tools`、`dsh-credentials`、`schemastery`) · linked 本地 bundle 只有声明 peer 后 Host 才会把裸 `@deepseek-ai/*` import 解析到自身安装副本,否则激活报 ERR_MODULE_NOT_FOUND · 放弃"零依赖、直接裸 import"。
 - 2026-11-30 · 持续统计用 fs.watch + 本机 wakatime-cli(`--sync-ai-disabled`、`--key` 传参) · 复用 CLI 的语言/项目识别、离线缓冲与限速同步,不自研采集;关闭 AI 日志扫描因每次会扫本机 Pi/Zed 日志导致 40s+ 卡顿;目录与开关持久化到 `~/.dsh/dsh-wakapi/tracking.json`(非敏感) · 放弃"插件直接 POST 自研采集"与"只靠 --sync 离线库"。
+- 2026-11-30 · DSH「AI 编码」上报参照 WakaTime 的 claude-code/opencode 范式,按 turn 汇总后**直连 Wakapi POST 心跳** · `wakatime-cli --extra-heartbeats` 的输入结构不接受 `ai_model`/`ai_session`/token/`ai_prompt_length`,而这些是官方 AI 心跳的关键字段;Wakapi 心跳模型本身接受 `ai_*`,故直连 · 放弃"经 CLI extra-heartbeats 投递 AI 心跳"(会丢 token/模型)。
 
