@@ -16,7 +16,8 @@
 
 - **持久化**：目录与开关写入 `~/.dsh/dsh-wakapi/tracking.json`（非敏感）；`autoStart=true` 时下次启动自动恢复。
 - **文件筛选**：只跟踪常见代码/文本扩展名，忽略 `.git`、`node_modules`、`dist` 等目录。
-- **调用 CLI 的关键参数**：`--entity`、`--time`、`--write`、`--category coding`、`--plugin dsh-wakapi/1.0.0`、`--api-url <baseUrl>/api/v1/`、`--key <api_key>`、`--heartbeat-rate-limit-seconds`、`--sync-offline-activity 1000`、`--sync-ai-disabled`、`--timeout 30`。
+- **调用 CLI 的关键参数**：`--entity`、`--time`、`--write`、`--category coding`、`--plugin DeepSeek-Harness/1.0.0`、`--api-url <baseUrl>/api/v1/`、`--key <api_key>`、`--heartbeat-rate-limit-seconds`、`--sync-offline-activity 1000`、`--sync-ai-disabled`、`--timeout 30`。
+- **编辑器名**：Wakapi 的"编辑器"取自心跳 User-Agent 里 `/` 前的 token，而 token 不能含空格，因此显示为 `DeepSeek-Harness`。若想显示带空格的 `DeepSeek Harness`，在 Wakapi 的「别名(Aliases)」里加一条 editor 别名：值 `DeepSeek-Harness` → 名称 `DeepSeek Harness`。
 - **安全与性能**：
   - 用 `--sync-ai-disabled` **关闭 CLI 默认的 AI 转录扫描**（否则每次会扫描本机 Pi/Zed 等日志，约 40s+ 卡顿）。
   - **不传** `--project-folder`；不会把任何目录指给 CLI 去做会话解析。

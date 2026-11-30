@@ -22,7 +22,7 @@ function defaultUserAgent() {
   const plat = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'
   let rel = ''
   try { rel = os.release() } catch {}
-  return 'wakatime/v2.28.4 (' + plat + (rel ? '-' + rel : '') + '-' + process.arch + ') dsh-wakapi/' + PLUGIN_VERSION
+  return 'wakatime/v2.28.4 (' + plat + (rel ? '-' + rel : '') + '-' + process.arch + ') DeepSeek-Harness/' + PLUGIN_VERSION
 }
 
 export const name = 'dsh-wakapi'
@@ -213,7 +213,7 @@ export function apply(ctx, config) {
     const args = [
       '--entity', entity,
       '--time', (Date.now() / 1000).toFixed(6),
-      '--plugin', 'dsh-wakapi/' + PLUGIN_VERSION,
+      '--plugin', 'DeepSeek-Harness/' + PLUGIN_VERSION,
       '--category', 'coding',
       '--api-url', apiUrl,
       '--key', key,
