@@ -14,6 +14,16 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import Schema from '@deepseek-ai/schemastery'
 
+const PLUGIN_VERSION = '1.0.0'
+const HOSTNAME = (() => { try { return os.hostname() } catch { return '' } })()
+// WakaTime-style UA so Wakapi's ParseUserAgent can derive OS + editor; machine via X-Machine-Name.
+function defaultUserAgent() {
+  const plat = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux'
+  let rel = ''
+  try { rel = os.release() } catch {}
+  return 'wakatime/v2.28.4 (' + plat + (rel ? '-' + rel : '') + '-' + process.arch + ') dsh-wakapi/' + PLUGIN_VERSION
+}
+
 export const name = 'dsh-wakapi'
 export const inject = ['tools', 'credentials', 'connection']
 
@@ -76,6 +86,8 @@ export function apply(ctx, config) {
     const headers = {
       authorization: 'Basic ' + Buffer.from(key, 'utf8').toString('base64'),
       accept: '*/*',
+      'user-agent': defaultUserAgent(),
+      'x-machine-name': HOSTNAME,
     }
     const init = { method, headers }
     if (body !== undefined) {
@@ -127,7 +139,6 @@ export function apply(ctx, config) {
   // -------------------------------------- continuous tracking (wakatime-cli)
   // A file watcher feeds heartbeats to the local wakatime-cli, which detects
   // language/project, buffers to its offline db, and rate-limits API sync.
-  const PLUGIN_VERSION = '1.0.0'
   const TRACKING_STATE = path.join(os.homedir(), '.dsh', 'dsh-wakapi', 'tracking.json')
   const CODE_EXT = new Set(('js,jsx,mjs,cjs,ts,tsx,py,pyw,go,rs,java,kt,kts,scala,cs,c,cpp,cc,h,hpp,m,mm,rb,php,swift,dart,lua,r,pl,pm,sh,bash,zsh,ps1,psm1,bat,cmd,sql,html,htm,css,scss,sass,less,styl,vue,svelte,astro,json,jsonc,yaml,yml,toml,ini,cfg,conf,xml,gradle,md,mdx,tex,proto,graphql,gql,ex,exs,erl,hrl,clj,cljs,hs,elm,vim,zig,nim,jl,mk,cmake,tf,hcl').split(','))
   const EXCLUDE_SEG = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.nuxt', 'target', 'coverage', 'vendor', '__pycache__', '.venv', 'venv', '.idea', '.gradle', '.cache', '.turbo', '.svelte-kit', '.angular'])

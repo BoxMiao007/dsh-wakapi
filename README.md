@@ -73,7 +73,7 @@ wakapi_ai_status {}                       # 查看已上报 turn 数/最近错�
 wakapi_ai_probe { "entity": "D:\\x\\a.ts" } # 发一条样例 ai 心跳验证投递与字段
 ```
 
-仅统计 DSH 顶层会话(跳过 subagent);`ai_line_changes` 取该文件 `added - deleted`(有符号)。与编辑器插件/其它 AI 工具的统计可能存在少量重叠(不同 `ai_session`)。
+仅统计 DSH 顶层会话(跳过 subagent);`ai_line_changes` 取该文件 `added - deleted`(有符号)。与编辑器插件/其它 AI 工具的统计可能存在少量重叠(不同 `ai_session`)。心跳请求带 WakaTime 风格 `User-Agent` 与 `X-Machine-Name`,因此 Wakapi 能识别操作系统(如 `Windows`)、编辑器(`dsh-wakapi`)与机器名(主机名)。
 
 ## 已知限制
 
