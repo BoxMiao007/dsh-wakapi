@@ -559,15 +559,81 @@ export function apply(ctx, config) {
   }
   const currentMonthly = () => monthlyCache.data || zeroMonthly()
 
+  // AI usage: aggregate the Wakapi user's current day of `ai coding` heartbeats.
+  // The heartbeat endpoint is per user-local day, so probe its timezone first.
+  let aiUsageCache = { at: 0, data: null, inflight: null }
+  const AI_USAGE_TTL_MS = 5 * 60 * 1000
+  function dateInTz(tz) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts(new Date())
+      const get = (t) => { const p = parts.find((x) => x.type === t); return p ? p.value : '' }
+      const y = get('year'); const m = get('month'); const d = get('day')
+      if (y && m && d) return y + '-' + m + '-' + d
+    } catch {}
+    const n = new Date()
+    return n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0')
+  }
+  async function computeAiUsage() {
+    const localDate = dateInTz(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    let res = await request('/compat/wakatime/v1/users/current/heartbeats', { query: { date: localDate } })
+    let payload = res && res.data
+    const tz = (payload && payload.timezone) || 'UTC'
+    const date = dateInTz(tz)
+    if (date !== localDate) {
+      res = await request('/compat/wakatime/v1/users/current/heartbeats', { query: { date } })
+      payload = res && res.data
+    }
+    const list = Array.isArray(payload?.data) ? payload.data : []
+    const totals = { input: 0, output: 0, cached: 0, lines: 0, sessions: 0 }
+    const byModel = new Map()
+    const allSessions = new Set()
+    let aiHeartbeats = 0
+    for (const hb of list) {
+      if (!hb || hb.category !== 'ai coding') continue
+      aiHeartbeats++
+      const model = String(hb.ai_model || '未知模型')
+      const input = num(hb.ai_input_tokens)
+      const output = num(hb.ai_output_tokens)
+      const cached = num(hb.ai_cached_input_tokens)
+      const lines = Math.abs(num(hb.ai_line_changes))
+      const row = byModel.get(model) || { model, input: 0, output: 0, cached: 0, lines: 0, sessions: new Set() }
+      row.input += input; row.output += output; row.cached += cached; row.lines += lines
+      if (hb.ai_session) { row.sessions.add(String(hb.ai_session)); allSessions.add(String(hb.ai_session)) }
+      byModel.set(model, row)
+      totals.input += input; totals.output += output; totals.cached += cached; totals.lines += lines
+    }
+    totals.sessions = allSessions.size
+    const models = [...byModel.values()]
+      .filter((r) => r.input || r.output || r.cached || r.lines || r.sessions.size)
+      .map((r) => ({ model: r.model, input: r.input, output: r.output, cached: r.cached, lines: r.lines, sessions: r.sessions.size }))
+      .sort((a, b) => (b.input + b.output) - (a.input + a.output))
+    const result = { date, timezone: tz, heartbeats: aiHeartbeats, totals, models }
+    return result
+  }
+  async function getAiUsage() {
+    const now = Date.now()
+    if (aiUsageCache.data && now - aiUsageCache.at < AI_USAGE_TTL_MS) return aiUsageCache.data
+    if (aiUsageCache.inflight) return aiUsageCache.inflight
+    aiUsageCache.inflight = computeAiUsage()
+      .then((d) => { aiUsageCache.data = d; aiUsageCache.at = Date.now(); return d })
+      .catch(() => aiUsageCache.data || null)
+      .finally(() => { aiUsageCache.inflight = null })
+    return aiUsageCache.inflight
+  }
+
   async function getDashboard() {
     const core = await getCore()
     ensureMonthly() // fire-and-forget; panel shows cached/zero until it is ready
-    return { ok: true, serverUrl: trimSlash(config.baseUrl), generatedAt: new Date().toISOString(), ...core, monthly: currentMonthly(), tracking: trackingStatus(), ai: aiStatus() }
+    const aiUsage = await getAiUsage().catch(() => null)
+    return { ok: true, serverUrl: trimSlash(config.baseUrl), generatedAt: new Date().toISOString(), ...core, monthly: currentMonthly(), tracking: trackingStatus(), ai: aiStatus(), aiUsage }
   }
 
   // Warm caches at startup so the first open is instant when Wakapi is reachable.
   void getCore().catch(() => {})
   ensureMonthly()
+  void getAiUsage().catch(() => {})
 
   // -------------------------------------------------------- dashboard route
   const connection = ctx.connection

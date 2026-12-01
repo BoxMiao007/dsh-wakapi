@@ -202,6 +202,44 @@ window.__ModuleLoader__.load({
           h('button', { onClick: save, style: primaryBtnStyle }, '保存')))
     }
 
+    function fmtCompact(n) {
+      const v = Math.abs(Number(n) || 0)
+      if (v >= 1e9) return (v / 1e9).toFixed(1).replace(/\.0$/, '') + 'B'
+      if (v >= 1e6) return (v / 1e6).toFixed(1).replace(/\.0$/, '') + 'M'
+      if (v >= 1e3) return (v / 1e3).toFixed(1).replace(/\.0$/, '') + 'k'
+      return String(Math.round(v))
+    }
+
+    function AiUsageCard(props) {
+      const u = props.usage
+      const totals = (u && u.totals) || { input: 0, output: 0, cached: 0, lines: 0, sessions: 0 }
+      const models = (u && u.models) || []
+      const metric = (label, value) => h('div', { style: { minWidth: 0 } },
+        h('div', { style: { color: COLORS.sub, fontSize: 11 } }, label),
+        h('div', { style: { color: COLORS.text, fontSize: 16, fontWeight: 600, marginTop: 2, fontVariantNumeric: 'tabular-nums' } }, value))
+      return h('div', { style: cardStyle },
+        h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 10 } },
+          h('div', { style: { color: COLORS.sub, fontSize: 12, flex: 1 } }, 'AI 用量(今日)'),
+          u ? h('div', { style: { color: COLORS.sub, fontSize: 11 } }, u.date + ' · ' + u.timezone) : null),
+        h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(72px, 1fr))', gap: 10 } },
+          metric('输入 token', fmtCompact(totals.input)),
+          metric('输出 token', fmtCompact(totals.output)),
+          metric('缓存 token', fmtCompact(totals.cached)),
+          metric('改动行数', fmtCompact(totals.lines)),
+          metric('会话', fmtCompact(totals.sessions))),
+        models.length
+          ? h('div', { style: { marginTop: 12 } },
+              h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) repeat(4, minmax(48px, auto))', gap: 8, color: COLORS.sub, fontSize: 10, paddingBottom: 4, borderBottom: '1px solid ' + COLORS.border } },
+                h('span', null, '模型'), h('span', { style: { textAlign: 'right' } }, '输入'), h('span', { style: { textAlign: 'right' } }, '输出'), h('span', { style: { textAlign: 'right' } }, '缓存'), h('span', { style: { textAlign: 'right' } }, '行')),
+              models.map((m, i) => h('div', { key: i, style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) repeat(4, minmax(48px, auto))', gap: 8, fontSize: 11, color: COLORS.sub, padding: '4px 0' } },
+                h('span', { style: { color: COLORS.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, m.model),
+                h('span', { style: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtCompact(m.input)),
+                h('span', { style: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtCompact(m.output)),
+                h('span', { style: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtCompact(m.cached)),
+                h('span', { style: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtCompact(m.lines)))))
+          : h('div', { style: { color: COLORS.sub, fontSize: 11, marginTop: 10 } }, u ? '今日暂无 AI 心跳' : '暂无数据'))
+    }
+
     function Panel() {
       const [state, setState] = React.useState({ status: 'loading' })
       const [showSettings, setShowSettings] = React.useState(false)
@@ -259,7 +297,8 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginBottom: 12 } },
           h(Ranking, { title: 'Top 语言(近 30 天)', items: d.languages }),
           h(Ranking, { title: 'Top 项目(近 30 天)', items: d.projects })),
-        h(MonthlyChart, { months: d.monthly }))
+        h(MonthlyChart, { months: d.monthly }),
+        h('div', { style: { marginTop: 12 } }, h(AiUsageCard, { usage: d.aiUsage })))
     }
 
     const btnStyle = {
