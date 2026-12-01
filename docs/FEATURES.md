@@ -15,7 +15,7 @@
 
 监听指定目录，文件改动时调用本机 `wakatime-cli` 上报心跳，复用其语言/项目识别、离线缓冲与限速同步。目录在配置 `trackingPaths` 指定（多个用分号/换行分隔），`autoStart=true` 时随 DSH 启动自动恢复。
 
-- **持久化**：目录与开关写入 `~/.dsh/dsh-wakapi/tracking.json`（非敏感）；`autoStart=true` 时下次启动自动恢复。
+- **配置来源**：只读 Config/面板；不再读取或写入 `~/.dsh/dsh-wakapi/tracking.json`。旧版本遗留的该文件不会覆盖设置。
 - **文件筛选**：只跟踪常见代码/文本扩展名，忽略 `.git`、`node_modules`、`dist` 等目录。
 - **调用 CLI 的关键参数**：`--entity`、`--time`、`--write`、`--category coding`、`--plugin DeepSeek-Harness/1.0.0`、`--api-url <baseUrl>/api/v1/`、`--key <api_key>`、`--heartbeat-rate-limit-seconds`、`--sync-offline-activity 1000`、`--sync-ai-disabled`、`--timeout 30`。
 - **编辑器名**：Wakapi 的"编辑器"取自心跳 User-Agent 里 `/` 前的 token，而 token 不能含空格，因此显示为 `DeepSeek-Harness`。若想显示带空格的 `DeepSeek Harness`，在 Wakapi 的「别名(Aliases)」里加一条 editor 别名：值 `DeepSeek-Harness` → 名称 `DeepSeek Harness`。

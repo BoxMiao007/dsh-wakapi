@@ -105,7 +105,6 @@ export function apply(ctx, config) {
   // -------------------------------------- continuous tracking (wakatime-cli)
   // A file watcher feeds heartbeats to the local wakatime-cli, which detects
   // language/project, buffers to its offline db, and rate-limits API sync.
-  const TRACKING_STATE = path.join(os.homedir(), '.dsh', 'dsh-wakapi', 'tracking.json')
   const CODE_EXT = new Set(('js,jsx,mjs,cjs,ts,tsx,py,pyw,go,rs,java,kt,kts,scala,cs,c,cpp,cc,h,hpp,m,mm,rb,php,swift,dart,lua,r,pl,pm,sh,bash,zsh,ps1,psm1,bat,cmd,sql,html,htm,css,scss,sass,less,styl,vue,svelte,astro,json,jsonc,yaml,yml,toml,ini,cfg,conf,xml,gradle,md,mdx,tex,proto,graphql,gql,ex,exs,erl,hrl,clj,cljs,hs,elm,vim,zig,nim,jl,mk,cmake,tf,hcl').split(','))
   const EXCLUDE_SEG = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', '.nuxt', 'target', 'coverage', 'vendor', '__pycache__', '.venv', 'venv', '.idea', '.gradle', '.cache', '.turbo', '.svelte-kit', '.angular'])
   const DEBOUNCE_MS = 8000
@@ -123,16 +122,6 @@ export function apply(ctx, config) {
     let out = String(s == null ? '' : s)
     if (tracking.lastKey) out = out.split(tracking.lastKey).join('***')
     return out
-  }
-
-  function loadTrackingState() {
-    try { return JSON.parse(fs.readFileSync(TRACKING_STATE, 'utf8')) } catch { return null }
-  }
-  function saveTrackingState(enabled, paths) {
-    try {
-      fs.mkdirSync(path.dirname(TRACKING_STATE), { recursive: true })
-      fs.writeFileSync(TRACKING_STATE, JSON.stringify({ enabled: !!enabled, paths: paths || [] }, null, 2), 'utf8')
-    } catch (e) { tracking.lastError = '保存状态失败: ' + maskSecrets(e.message) }
   }
 
   function detectCli() {
@@ -716,15 +705,12 @@ export function apply(ctx, config) {
     }), 'wakapi: settings route')
   }
 
-  // Restore / auto-start continuous tracking.
-  const savedState = loadTrackingState()
-  const initialEnabled = savedState && typeof savedState.enabled === 'boolean' ? savedState.enabled : !!config.autoStart
-  const initialPaths = (savedState && Array.isArray(savedState.paths) && savedState.paths.length)
-    ? savedState.paths
-    : parsePathsInput(config.trackingPaths)
+  // Start continuous tracking from config only. Do not use a state file:
+  // a stale file would silently override panel settings and autoStart.
+  const initialPaths = parsePathsInput(config.trackingPaths)
   tracking.paths = initialPaths.slice()
   ctx.effect(() => () => stopWatchersInternal(), 'wakapi: tracking cleanup')
-  if (initialEnabled && initialPaths.length) {
+  if (config.autoStart && initialPaths.length) {
     ctx.effect(() => { startWatchers(initialPaths); return () => stopWatchersInternal() }, 'wakapi: tracking watchers')
   }
 }
